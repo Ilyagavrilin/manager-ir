@@ -9,18 +9,9 @@ target_link_libraries(manager-opt PRIVATE
   MLIRWorkerDialect
   MLIRJiraDialect
 
-  # MLIR core
-  MLIRIR
-  MLIRPass
-  MLIRSupport
-  MLIRParser
-  MLIRTransformUtils
-  MLIROptLib          # mlir::MlirOptMain for the CLI boilerplate
+  # MLIR tool infrastructure (transitively pulls in Pass, IR, Support, Parser, etc.)
+  MLIROptLib
   MLIRFuncDialect
-  MLIRFuncTransforms
-
-  # LLVM support
-  LLVMSupport
 )
 
 install(TARGETS manager-opt RUNTIME DESTINATION bin)

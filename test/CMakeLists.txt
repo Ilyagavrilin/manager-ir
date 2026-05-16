@@ -6,7 +6,6 @@ configure_lit_site_cfg(
 
 set(MANAGER_MLIR_TEST_DEPENDS
   manager-opt
-  FileCheck
 )
 
 add_lit_testsuite(check-manager-mlir "Running manager-mlir tests"

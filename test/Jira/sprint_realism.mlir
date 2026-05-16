@@ -9,29 +9,29 @@
 
 module {
   func.func @estimation_theater() {
-    %budget = "manager.budget"() : () -> !manager.budget
-    %alice = manager.hire(%budget) {role = #manager<role senior>}
+    %budget = manager.budget : !manager.budget
+    %alice = manager.hire(%budget) {role = senior}
                : (!manager.budget) -> !manager.employee<senior>
 
     // ── Story point estimates ──────────────────────────────────────────────
 
     // 13 pts / 2 = 6.5 → rounds to 8 (next Fibonacci above 7).
     // CHECK: 13 pts → 8 pts
-    %t1 = jira.create_ticket {title = "Rewrite everything in Rust", priority = #jira<priority major>}
+    %t1 = jira.create_ticket {title = "Rewrite everything in Rust", priority = major}
             : () -> !jira.ticket<major>
     %e1 = jira.estimate(%t1) {points = 13 : i64}
             : (!jira.ticket<major>) -> !jira.story_points<13pts>
 
     // 8 pts / 2 = 4 → rounds to 5 (next Fibonacci above 4).
     // CHECK: 8 pts → 5 pts
-    %t2 = jira.create_ticket {title = "Add tests (haha)", priority = #jira<priority minor>}
+    %t2 = jira.create_ticket {title = "Add tests (haha)", priority = minor}
             : () -> !jira.ticket<minor>
     %e2 = jira.estimate(%t2) {points = 8 : i64}
             : (!jira.ticket<minor>) -> !jira.story_points<8pts>
 
     // 3 pts / 2 = 1.5 → rounds to 2 (already Fibonacci).
     // CHECK: 3 pts → 2 pts
-    %t3 = jira.create_ticket {title = "Fix typo in README", priority = #jira<priority trivial>}
+    %t3 = jira.create_ticket {title = "Fix typo in README", priority = trivial}
             : () -> !jira.ticket<trivial>
     %e3 = jira.estimate(%t3) {points = 3 : i64}
             : (!jira.ticket<trivial>) -> !jira.story_points<3pts>
@@ -47,7 +47,7 @@ module {
 
     // ── Roadmap confidence decay ───────────────────────────────────────────
     %s0 = "manager.strategy"() {revision = 0 : i32} : () -> !manager.strategy<rev: 0>
-    %s1 = manager.pivot(%s0) {to = #manager<strategy growth>}
+    %s1 = manager.pivot(%s0) {to = growth}
             : (!manager.strategy<rev: 0>) -> !manager.strategy<rev: 1>
 
     // CHECK: Q1=70%, Q2=40%, Q3=20%, Q4=5%

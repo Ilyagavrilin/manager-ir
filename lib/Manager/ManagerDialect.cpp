@@ -96,15 +96,12 @@ LogicalResult HireOp::verify() {
 
 LogicalResult MeetingOp::verify() {
   if (!getAgenda())
-    emitWarning(getLoc(),
-                "manager.meeting: no agenda provided — "
+    emitWarning("manager.meeting: no agenda provided — "
                 "this meeting has a 94% chance of achieving nothing "
                 "(up from the baseline of 87%)");
   if ((int64_t)getAttendees().size() > 10)
-    emitWarning(getLoc(),
-                "manager.meeting: ")
-        << getAttendees().size()
-        << " attendees — at this point, just send an email";
+    emitWarning("manager.meeting: more than 10 attendees — "
+                "at this point, just send an email");
   return success();
 }
 
@@ -116,11 +113,9 @@ LogicalResult PivotOp::verify() {
                        "pivots are sequential; you cannot pivot twice at once "
                        "(though management will try)");
   if (oldType.getRevision() >= 3)
-    emitWarning(getLoc(),
-                "manager.pivot: this is pivot #")
-        << newType.getRevision()
-        << " — employees have stopped updating their roadmap docs. "
-           "This is fine. The docs were wrong anyway.";
+    emitWarning("manager.pivot: multiple pivots detected — employees have "
+                "stopped updating their roadmap docs. "
+                "This is fine. The docs were wrong anyway.");
   return success();
 }
 
@@ -130,11 +125,9 @@ LogicalResult SprintOp::verify() {
                        "a sprint with 0 story points is called 'a vacation' "
                        "and worker.vacation handles that");
   if (getDurationDays() < 7 || getDurationDays() > 28)
-    emitWarning(getLoc(), "manager.sprint: unusual duration of ")
-        << getDurationDays()
-        << " days — standard sprints are 7–14 days. "
-           "Longer sprints accumulate more meetings. "
-           "Shorter sprints are just anxiety attacks with Jira boards.";
+    emitWarning("manager.sprint: unusual duration — standard sprints are "
+                "7-14 days. Longer sprints accumulate more meetings. "
+                "Shorter sprints are just anxiety attacks with Jira boards.");
   return success();
 }
 

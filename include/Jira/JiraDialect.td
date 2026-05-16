@@ -10,6 +10,7 @@
 
 include "mlir/IR/OpBase.td"
 include "mlir/IR/AttrTypeBase.td"
+include "mlir/IR/EnumAttr.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
 
 // ── Dialect ─────────────────────────────────────────────────────────────────
@@ -58,7 +59,7 @@ def Jira_Dialect : Dialect {
   }];
 
   let useDefaultTypePrinterParser = 1;
-  let useDefaultAttributePrinterParser = 1;
+  let useDefaultAttributePrinterParser = 0;
 }
 
 // ── Base classes ─────────────────────────────────────────────────────────────
@@ -83,7 +84,7 @@ def Jira_PriorityEnum : I32EnumAttr<"TicketPriority",
   I32EnumAttrCase<"Blocker",     5, "blocker">          // everything is a blocker
 ]> {
   let cppNamespace = "::mlir::jira";
-  let genSpecializedAttr = 0;
+  let genSpecializedAttr = 1;
 }
 
 def Jira_TicketStatusEnum : I32EnumAttr<"TicketStatus",
@@ -96,7 +97,7 @@ def Jira_TicketStatusEnum : I32EnumAttr<"TicketStatus",
   I32EnumAttrCase<"Zombie",      4, "zombie">   // closed then reopened 3+ times
 ]> {
   let cppNamespace = "::mlir::jira";
-  let genSpecializedAttr = 0;
+  let genSpecializedAttr = 1;
 }
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -144,7 +145,7 @@ def Jira_SprintType : Jira_Type<"Sprint", "sprint"> {
     "int64_t":$capacity,
     "int64_t":$sprint_number
   );
-  let assemblyFormat = "`<` `cap` `:` $capacity `,` `#` $sprint_number `>`";
+  let assemblyFormat = "`<` `cap` `:` $capacity `,` `sprint` $sprint_number `>`";
 }
 
 def Jira_StoryPointsType : Jira_Type<"StoryPoints", "story_points"> {
@@ -221,7 +222,7 @@ def Jira_CreateTicketOp : Jira_Op<"create_ticket"> {
       `title` `=` $title `,`
       `priority` `=` $priority
       (`,` `description` `=` $description^)?
-      (`,` `from_bug`^)?
+      (`,` `from_bug` $from_bug^)?
     `}`
     attr-dict `:` `(` `)` `->` type($ticket)
   }];
@@ -474,7 +475,7 @@ def Jira_SprintOvercommitOp : Jira_Op<"sprint_overcommit"> {
   let hasVerifier = 1;
 }
 
-def Jira_SprintEndOp : Jira_Op<"sprint_end"> {
+def Jira_SprintEndOp : Jira_Op<"sprint_end", [AttrSizedResultSegments]> {
   let summary = "End the sprint. Separate delivered from carried-over work.";
   let description = [{
     Closes a sprint and partitions tickets into `completed` (done!) and

@@ -11,79 +11,63 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
         llvmPkgs = pkgs.llvmPackages_18;
-      in
-      {
-        devShells.default = pkgs.mkShell {
-          name = "manager-mlir-dev";
 
-          buildInputs = with pkgs; [
-            # LLVM / MLIR toolchain
-            llvmPkgs.mlir
-            llvmPkgs.clang
-            llvmPkgs.llvm
-            llvmPkgs.lld
+        litPkg = pkgs.python3Packages.lit;
 
-            # Build system
-            cmake
-            ninja
-            pkg-config
-
-            # TableGen code generation
-            llvmPkgs.mlir  # ships mlir-tblgen
-
-            # Dev tools
-            python3
-            gdb
-            valgrind
-            clang-tools  # clang-format, clang-tidy
-
-            # For running lit tests
-            python3Packages.lit
-          ];
-
-          shellHook = ''
-            echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-            echo "  Manager-MLIR Development Shell"
-            echo "  Corporate dysfunction, now in SSA form."
-            echo ""
-            echo "  Quick start:"
-            echo "    mkdir -p build && cd build"
-            echo "    cmake .. -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo"
-            echo "    ninja manager-opt"
-            echo ""
-            echo "  Warning: --ffast-coffee may cause worker instability."
-            echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-
-            export MLIR_DIR="${llvmPkgs.mlir}/lib/cmake/mlir"
-            export LLVM_DIR="${llvmPkgs.llvm.dev}/lib/cmake/llvm"
-          '';
-        };
-
-        packages.default = pkgs.stdenv.mkDerivation {
+        manager-mlir = pkgs.stdenv.mkDerivation {
           pname = "manager-mlir";
           version = "0.1.0";
           src = ./.;
 
-          nativeBuildInputs = with pkgs; [
-            cmake
-            ninja
-            python3
+          nativeBuildInputs = [
+            pkgs.cmake
+            pkgs.ninja
+            pkgs.python3
+            litPkg
+            llvmPkgs.mlir   # provides mlir-tblgen on PATH
           ];
 
-          buildInputs = with pkgs; [
+          buildInputs = [
             llvmPkgs.mlir
             llvmPkgs.llvm
             llvmPkgs.clang
           ];
 
           cmakeFlags = [
-            "-G Ninja"
             "-DCMAKE_BUILD_TYPE=Release"
             "-DCMAKE_C_COMPILER=${llvmPkgs.clang}/bin/clang"
             "-DCMAKE_CXX_COMPILER=${llvmPkgs.clang}/bin/clang++"
-            "-DMLIR_DIR=${llvmPkgs.mlir}/lib/cmake/mlir"
+            "-DMLIR_DIR=${llvmPkgs.mlir.dev}/lib/cmake/mlir"
             "-DLLVM_DIR=${llvmPkgs.llvm.dev}/lib/cmake/llvm"
+            "-DLLVM_EXTERNAL_LIT=${litPkg}/bin/lit"
           ];
+
+          doCheck = true;
+          checkTarget = "check-manager-mlir";
+        };
+      in
+      {
+        packages.default = manager-mlir;
+
+        devShells.default = pkgs.mkShell {
+          name = "manager-mlir-dev";
+
+          buildInputs = [
+            llvmPkgs.mlir
+            llvmPkgs.clang
+            llvmPkgs.llvm
+            pkgs.cmake
+            pkgs.ninja
+            pkgs.python3
+            pkgs.python3Packages.lit
+            pkgs.just
+          ];
+
+          shellHook = ''
+            export MLIR_DIR="${llvmPkgs.mlir.dev}/lib/cmake/mlir"
+            export LLVM_DIR="${llvmPkgs.llvm.dev}/lib/cmake/llvm"
+            echo "Manager-MLIR dev shell. Run: just build"
+          '';
         };
       });
 }

@@ -6,6 +6,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Jira/JiraDialect.h"
+#include "Worker/WorkerDialect.h"
 
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/DialectImplementation.h"
@@ -67,8 +68,7 @@ bool StoryPointsType::isFibonacci(int64_t n) {
 LogicalResult CreateTicketOp::verify() {
   // A gentle reminder about priority inflation.
   if (getPriority() == TicketPriority::Blocker)
-    emitWarning(getLoc(),
-                "jira.create_ticket: priority 'blocker' detected — "
+    emitWarning("jira.create_ticket: priority 'blocker' detected — "
                 "are you sure? Empirical data shows 100% of tickets are filed "
                 "as 'blocker' regardless of actual severity. Just saying.");
   if (getTitle().empty())
@@ -85,8 +85,7 @@ LogicalResult AssignOp::verify() {
       auto ticketType = getTicket().getType().cast<TicketType>();
       if (ticketType.getPriority() == TicketPriority::Blocker ||
           ticketType.getPriority() == TicketPriority::Critical)
-        emitWarning(getLoc(),
-                    "jira.assign: assigning high-priority ticket to intern — "
+        emitWarning("jira.assign: assigning high-priority ticket to intern — "
                     "this will be educational. Possibly for everyone.");
     }
   }
@@ -98,12 +97,11 @@ LogicalResult ReopenTicketOp::verify() {
   uint32_t count = closedType.getReopenCount();
 
   if (count == 0)
-    emitRemark(getLoc(), "jira.reopen_ticket: Oh no.");
+    emitRemark("jira.reopen_ticket: Oh no.");
   else if (count == 1)
-    emitRemark(getLoc(), "jira.reopen_ticket: Not again.");
+    emitRemark("jira.reopen_ticket: Not again.");
   else if (count >= 2)
-    emitWarning(getLoc(),
-                "jira.reopen_ticket: This ticket is now a zombie. "
+    emitWarning("jira.reopen_ticket: This ticket is now a zombie. "
                 "It cannot be killed. It will live in the backlog forever, "
                 "haunting your velocity metrics.");
   return success();
@@ -118,11 +116,9 @@ LogicalResult EstimateOp::verify() {
            << "use 1, 2, 3, 5, 8, 13, 21, 34, or 55. "
            << "If you need 42, your task is too large.";
   if (points > 21)
-    emitWarning(getLoc(),
-                "jira.estimate: story points > 21 detected (got ")
-        << points << ") — "
-        << "this task should be split into smaller tickets. "
-        << "You won't, but you should.";
+    emitWarning("jira.estimate: story points > 21 detected — "
+                "this task should be split into smaller tickets. "
+                "You won't, but you should.");
   return success();
 }
 
@@ -132,8 +128,7 @@ LogicalResult SprintStartOp::verify() {
   if (getTickets().empty())
     return emitOpError("cannot start a sprint with no tickets — "
                        "what would you even do? Think? Unacceptable.");
-  emitRemark(getLoc(),
-             "jira.sprint_start: sprint started — "
+  emitRemark("jira.sprint_start: sprint started — "
              "may the odds be ever in your favor (they won't be)");
   return success();
 }
@@ -153,17 +148,15 @@ LogicalResult SprintOvercommitOp::verify() {
   }
 
   if (overcommitCount == 0)
-    emitWarning(getLoc(),
-                "jira.sprint_overcommit: sprint is now overcommitted. "
+    emitWarning("jira.sprint_overcommit: sprint is now overcommitted. "
                 "Justification: '" +
                     (getJustification() ? getJustification()->str()
                                         : "none provided") +
                     "'");
   else if (overcommitCount == 1)
-    emitWarning(getLoc(), "jira.sprint_overcommit: seriously?");
+    emitWarning("jira.sprint_overcommit: seriously?");
   else
-    emitError(getLoc(),
-              "jira.sprint_overcommit: the sprint cannot physically contain "
+    emitError("jira.sprint_overcommit: the sprint cannot physically contain "
               "more work — this is not a suggestion, this is physics")
         .attachNote()
         .append("previous overcommit count: ", overcommitCount);
@@ -174,8 +167,7 @@ LogicalResult SprintOvercommitOp::verify() {
 LogicalResult SprintEndOp::verify() {
   // Verify that carried_over is non-empty (it always is).
   if (getCarriedOver().empty())
-    emitWarning(getLoc(),
-                "jira.sprint_end: carried_over is empty — "
+    emitWarning("jira.sprint_end: carried_over is empty — "
                 "did you actually finish everything? "
                 "Statistically improbable. Check your estimates.");
   return success();

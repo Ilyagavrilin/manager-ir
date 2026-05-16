@@ -12,7 +12,6 @@ add_dependencies(mlir-headers MLIRManagerDialectIncGen)
 
 set(LLVM_TARGET_DEFINITIONS ManagerPasses.td)
 mlir_tablegen(ManagerPasses.h.inc       -gen-pass-decls -name ManagerMLIR)
-mlir_tablegen(ManagerPasses.cdef.inc    -gen-pass-cppclass-defs -name ManagerMLIR)
 add_public_tablegen_target(MLIRManagerPassesIncGen)
 add_dependencies(mlir-headers MLIRManagerPassesIncGen)
 

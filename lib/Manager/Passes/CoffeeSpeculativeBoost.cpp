@@ -15,19 +15,24 @@
 #include "Worker/WorkerDialect.h"
 
 #include "mlir/IR/Builders.h"
+#include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/Pass.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 
 using namespace mlir;
 
+namespace mlir::manager {
 #define GEN_PASS_DEF_COFFEESPECULATIVEBOOSTPASS
 #include "Manager/ManagerPasses.h.inc"
+} // namespace mlir::manager
 
-namespace {
+namespace mlir::manager {
 
 struct CoffeeSpeculativeBoostPass
     : public mlir::manager::impl::CoffeeSpeculativeBoostPassBase<
           CoffeeSpeculativeBoostPass> {
-
+  using Base::Base;
   void runOnOperation() override {
     func::FuncOp func = getOperation();
     MLIRContext *ctx  = func.getContext();
@@ -102,9 +107,4 @@ struct CoffeeSpeculativeBoostPass
   }
 };
 
-} // anonymous namespace
-
-std::unique_ptr<mlir::Pass>
-mlir::manager::createCoffeeSpeculativeBoostPass() {
-  return std::make_unique<CoffeeSpeculativeBoostPass>();
-}
+} // namespace mlir::manager

@@ -23,6 +23,16 @@ include(AddLLVM)
 include(AddMLIR)
 include(HandleLLVMOptions)
 
+# When MLIR is pre-installed (e.g. via Nix), MLIRConfig.cmake sets
+# MLIR_TABLEGEN_EXE to the bare name "mlir-tblgen" which CMake cannot resolve
+# as a build target. Override it with the absolute path if provided.
+if(MLIR_TABLEGEN_EXE STREQUAL "mlir-tblgen")
+  find_program(MLIR_TABLEGEN_EXE_FOUND mlir-tblgen REQUIRED)
+  set(MLIR_TABLEGEN_EXE "${MLIR_TABLEGEN_EXE_FOUND}" CACHE STRING "" FORCE)
+  set(MLIR_TABLEGEN_TARGET "${MLIR_TABLEGEN_EXE_FOUND}" CACHE STRING "" FORCE)
+  message(STATUS "mlir-tblgen resolved to: ${MLIR_TABLEGEN_EXE}")
+endif()
+
 include_directories(${LLVM_INCLUDE_DIRS})
 include_directories(${MLIR_INCLUDE_DIRS})
 include_directories(${PROJECT_SOURCE_DIR}/include)

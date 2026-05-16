@@ -34,12 +34,12 @@
 module {
   func.func @sprint_from_hell() {
     // ── Staffing ───────────────────────────────────────────────────────────
-    %budget = "manager.budget"() : () -> !manager.budget
-    %alice  = manager.hire(%budget) {role = #manager<role senior>, name = "Alice"}
+    %budget = manager.budget : !manager.budget
+    %alice  = manager.hire(%budget) {role = senior, name = "Alice"}
                 : (!manager.budget) -> !manager.employee<senior>
-    %bob    = manager.hire(%budget) {role = #manager<role junior>, name = "Bob"}
+    %bob    = manager.hire(%budget) {role = junior, name = "Bob"}
                 : (!manager.budget) -> !manager.employee<junior>
-    %intern = manager.hire(%budget) {role = #manager<role intern>,  name = "Chad"}
+    %intern = manager.hire(%budget) {role = intern,  name = "Chad"}
                 : (!manager.budget) -> !manager.employee<intern>
 
     // Synergy (will be folded to nothing).
@@ -49,7 +49,7 @@ module {
 
     // ── Strategy ──────────────────────────────────────────────────────────
     %s0 = "manager.strategy"() {revision = 0 : i32} : () -> !manager.strategy<rev: 0>
-    %s1 = manager.pivot(%s0) {to = #manager<strategy ai_first>}
+    %s1 = manager.pivot(%s0) {to = ai_first}
             : (!manager.strategy<rev: 0>) -> !manager.strategy<rev: 1>
 
     // ── Kickoff meeting: 6 people, no agenda (ELIMINATED) ─────────────────
@@ -64,7 +64,7 @@ module {
       // Jira ticket (blocker, naturally).
       %feature = jira.create_ticket {
                    title    = "Add AI to everything (it's in the strategy)",
-                   priority = #jira<priority blocker>
+                   priority = blocker
                  } : () -> !jira.ticket<blocker>
       %assigned = jira.assign(%feature, %bob)
                     : (!jira.ticket<blocker>, !manager.employee<junior>)
@@ -80,13 +80,13 @@ module {
 
       // Test fails (it usually does).
       %result1 = worker.test(%commit1) : (!worker.commit) -> !worker.test_result<fail>
-      %bug1 = worker.extract_bug(%result1) {severity = #worker<severity major>}
+      %bug1 = worker.extract_bug(%result1) {severity = major}
                 : (!worker.test_result<fail>) -> !worker.bug<major>
 
       // Bug ticket (DevCycle begins here).
       %bug_ticket = jira.create_ticket {
                       title    = "AI feature breaks login",
-                      priority = #jira<priority critical>,
+                      priority = critical,
                       from_bug
                     } : () -> !jira.ticket<critical>
       %bug_assigned = jira.assign(%bug_ticket, %bob)
@@ -99,7 +99,7 @@ module {
 
       // Test again — still failing (this is the cycle).
       %result2 = worker.test(%commit2) : (!worker.commit) -> !worker.test_result<fail>
-      %bug2 = worker.extract_bug(%result2) {severity = #worker<severity minor>}
+      %bug2 = worker.extract_bug(%result2) {severity = minor}
                 : (!worker.test_result<fail>) -> !worker.bug<minor>
 
       // Close (optimistically).

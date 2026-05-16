@@ -11,11 +11,8 @@
 #include "Jira/JiraDialect.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
-#include "mlir/Dialect/Func/Transforms/Passes.h"
 #include "mlir/IR/Dialect.h"
 #include "mlir/IR/MLIRContext.h"
-#include "mlir/InitAllDialects.h"
-#include "mlir/InitAllPasses.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
 #include "mlir/Support/FileUtilities.h"
@@ -79,12 +76,8 @@ int main(int argc, char **argv) {
       mlir::func::FuncDialect
   >();
 
-  // Also register standard dialects for completeness (arith, etc.)
-  registerAllDialects(registry);
-
   // ── Register passes ─────────────────────────────────────────────────────
   mlir::manager::registerManagerPasses();
-  registerAllPasses();
 
   // ── Register pipeline presets ────────────────────────────────────────────
   PassPipelineRegistration<>(
@@ -102,5 +95,6 @@ int main(int argc, char **argv) {
       "Full optimization pipeline with --ffast-coffee. Fast. Dangerous. Fun.",
       buildChaosPipeline);
 
-  return mlir::MlirOptMain(argc, argv, "Manager-MLIR Optimizer\n", registry);
+  return mlir::asMainReturnCode(
+      mlir::MlirOptMain(argc, argv, "Manager-MLIR Optimizer\n", registry));
 }

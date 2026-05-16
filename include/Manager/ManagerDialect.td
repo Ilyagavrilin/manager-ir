@@ -11,6 +11,7 @@
 include "mlir/IR/OpBase.td"
 include "mlir/IR/AttrTypeBase.td"
 include "mlir/IR/BuiltinAttributeInterfaces.td"
+include "mlir/IR/EnumAttr.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
 include "mlir/Interfaces/CallInterfaces.td"
 include "mlir/IR/SymbolInterfaces.td"
@@ -39,7 +40,7 @@ def Manager_Dialect : Dialect {
   }];
 
   let useDefaultTypePrinterParser = 1;
-  let useDefaultAttributePrinterParser = 1;
+  let useDefaultAttributePrinterParser = 0;
 }
 
 // ── Base classes ─────────────────────────────────────────────────────────────
@@ -72,7 +73,7 @@ def Manager_RoleEnum : I32EnumAttr<"EmployeeRole",
   I32EnumAttrCase<"Fellow",          7, "fellow">
 ]> {
   let cppNamespace = "::mlir::manager";
-  let genSpecializedAttr = 0;
+  let genSpecializedAttr = 1;
 }
 
 def Manager_StrategyEnum : I32EnumAttr<"CompanyStrategy",
@@ -85,7 +86,7 @@ def Manager_StrategyEnum : I32EnumAttr<"CompanyStrategy",
   I32EnumAttrCase<"Unknown",          4, "unknown">
 ]> {
   let cppNamespace = "::mlir::manager";
-  let genSpecializedAttr = 0;
+  let genSpecializedAttr = 1;
 }
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -178,6 +179,12 @@ def Manager_DeliverableType : Manager_Type<"Deliverable", "deliverable"> {
 }
 
 // ── Operations ───────────────────────────────────────────────────────────────
+
+def Manager_BudgetOp : Manager_Op<"budget", [Pure]> {
+  let summary = "Create an infinite corporate budget. Assumed to be always available.";
+  let results = (outs Manager_BudgetType:$result);
+  let assemblyFormat = "attr-dict `:` type($result)";
+}
 
 def Manager_HireOp : Manager_Op<"hire", [
     // Hiring is side-effectful (touches headcount) but not memory-reading
@@ -380,8 +387,8 @@ def Manager_QuarterlyReviewOp : Manager_Op<"quarterly_review", [Pure]> {
 
 def Manager_SprintOp : Manager_Op<"sprint", [
     IsolatedFromAbove,  // management has no idea what's happening inside
-    HasRecursiveMemoryEffects,
-    SingleBlockImplicitTerminator<"Manager_SprintEndOp">
+    RecursiveMemoryEffects,
+    SingleBlockImplicitTerminator<"SprintEndOp">
 ]> {
   let summary = "A sprint: a time-boxed container of worker operations.";
   let description = [{
@@ -428,7 +435,7 @@ def Manager_SprintOp : Manager_Op<"sprint", [
 
 def Manager_SprintEndOp : Manager_Op<"sprint_end", [
     Terminator,
-    ParentOneOf<["Manager_SprintOp"]>
+    ParentOneOf<["SprintOp"]>
 ]> {
   let summary = "Terminator for manager.sprint. Carries delivered work out.";
   let description = [{
@@ -442,6 +449,11 @@ def Manager_SprintEndOp : Manager_Op<"sprint_end", [
   let assemblyFormat = [{
     `[` $completed `]` attr-dict `:` `[` type($completed) `]`
   }];
+
+  // Zero-arg build needed by SingleBlockImplicitTerminator.
+  let builders = [OpBuilder<(ins), [{
+    build($_builder, $_state, /*completed=*/::mlir::ValueRange{});
+  }]>];
 }
 
 def Manager_RoadmapOp : Manager_Op<"roadmap", [Pure]> {

@@ -15,13 +15,13 @@
 
 module {
   func.func @meeting_hell() {
-    %budget = "manager.budget"() : () -> !manager.budget
-    %alice   = manager.hire(%budget) {role = #manager<role senior>} : (!manager.budget) -> !manager.employee<senior>
-    %bob     = manager.hire(%budget) {role = #manager<role mid>}    : (!manager.budget) -> !manager.employee<mid>
-    %charlie = manager.hire(%budget) {role = #manager<role junior>} : (!manager.budget) -> !manager.employee<junior>
-    %diana   = manager.hire(%budget) {role = #manager<role staff>}  : (!manager.budget) -> !manager.employee<staff>
-    %eve     = manager.hire(%budget) {role = #manager<role mid>}    : (!manager.budget) -> !manager.employee<mid>
-    %frank   = manager.hire(%budget) {role = #manager<role junior>} : (!manager.budget) -> !manager.employee<junior>
+    %budget = manager.budget : !manager.budget
+    %alice   = manager.hire(%budget) {role = senior} : (!manager.budget) -> !manager.employee<senior>
+    %bob     = manager.hire(%budget) {role = mid}    : (!manager.budget) -> !manager.employee<mid>
+    %charlie = manager.hire(%budget) {role = junior} : (!manager.budget) -> !manager.employee<junior>
+    %diana   = manager.hire(%budget) {role = staff}  : (!manager.budget) -> !manager.employee<staff>
+    %eve     = manager.hire(%budget) {role = mid}    : (!manager.budget) -> !manager.employee<mid>
+    %frank   = manager.hire(%budget) {role = junior} : (!manager.budget) -> !manager.employee<junior>
 
     // Meeting 1: 6 attendees, no agenda. Will be eliminated (>5 attendees).
     // CHECK: no agenda
@@ -38,7 +38,7 @@ module {
       : (!manager.employee<senior>, !manager.employee<mid>, !manager.employee<junior>) -> ()
 
     // Some actual work (too little).
-    %task = jira.create_ticket {title = "Do the thing", priority = #jira<priority major>}
+    %task = jira.create_ticket {title = "Do the thing", priority = major}
               : () -> !jira.ticket<major>
     %commit = worker.code(%alice, %task)
                 : (!manager.employee<senior>, !jira.ticket<major>) -> !worker.commit

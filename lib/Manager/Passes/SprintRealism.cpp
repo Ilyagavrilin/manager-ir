@@ -17,16 +17,21 @@
 
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/PatternMatch.h"
+#include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "mlir/Pass/Pass.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 
 #include <cmath>
 
 using namespace mlir;
 
+namespace mlir::manager {
 #define GEN_PASS_DEF_SPRINTREALISMPASS
 #include "Manager/ManagerPasses.h.inc"
+} // namespace mlir::manager
 
-namespace {
+namespace mlir::manager {
 
 static int64_t nearestFibonacci(double n) {
   constexpr int64_t kFib[] = {1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144};
@@ -79,7 +84,7 @@ struct EstimateRealismPattern : OpRewritePattern<jira::EstimateOp> {
 
 struct SprintRealismPass
     : public mlir::manager::impl::SprintRealismPassBase<SprintRealismPass> {
-
+  using Base::Base;
   void runOnOperation() override {
     ModuleOp mod = getOperation();
     MLIRContext *ctx = mod.getContext();
@@ -106,7 +111,7 @@ struct SprintRealismPass
     totalPointsRemoved = originalTotalPts - adjustedTotalPts;
 
     // ── Annotate roadmap promises with per-quarter confidence ─────────────
-    mod.walk([&](manager::RoadmapOp op) {
+    mod.walk([&](RoadmapOp op) {
       int64_t quarters = op.getNumQuarters();
       SmallVector<int64_t> conf;
       for (int64_t q = 0; q < quarters; ++q)
@@ -139,8 +144,4 @@ struct SprintRealismPass
   }
 };
 
-} // anonymous namespace
-
-std::unique_ptr<mlir::Pass> mlir::manager::createSprintRealismPass() {
-  return std::make_unique<SprintRealismPass>();
-}
+} // namespace mlir::manager

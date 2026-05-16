@@ -10,11 +10,14 @@
 //===----------------------------------------------------------------------===//
 
 #include "Manager/ManagerPasses.h"
+#include "Manager/ManagerDialect.h"
 #include "Jira/JiraDialect.h"
 #include "Worker/WorkerDialect.h"
 
 #include "mlir/IR/Operation.h"
 #include "mlir/Pass/Pass.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
@@ -22,8 +25,10 @@
 using namespace mlir;
 
 // Base class template must be visible before the pass struct is defined.
+namespace mlir::manager {
 #define GEN_PASS_DEF_DEVCYCLEDETECTORPASS
 #include "Manager/ManagerPasses.h.inc"
+} // namespace mlir::manager
 
 //===----------------------------------------------------------------------===//
 // Semantic dependency graph
@@ -37,7 +42,7 @@ using namespace mlir;
 //
 //===----------------------------------------------------------------------===//
 
-namespace {
+namespace mlir::manager {
 
 struct DepNode {
   Operation *op;
@@ -182,7 +187,7 @@ StringRef describeCycle(CycleKind kind) {
 
 struct DevCycleDetectorPass
     : public mlir::manager::impl::DevCycleDetectorPassBase<DevCycleDetectorPass> {
-
+  using Base::Base;
   void runOnOperation() override {
     ModuleOp mod = getOperation();
     MLIRContext *ctx = mod.getContext();
@@ -229,7 +234,7 @@ struct DevCycleDetectorPass
 
       if (!suppressPivotNotes) {
         int pivots = 0;
-        mod.walk([&](manager::PivotOp) { ++pivots; });
+        mod.walk([&](PivotOp) { ++pivots; });
         if (pivots >= 3)
           anchor->emitRemark()
               << "pivot note: " << pivots << " strategy pivots in this module — "
@@ -243,8 +248,4 @@ struct DevCycleDetectorPass
   }
 };
 
-} // anonymous namespace
-
-std::unique_ptr<mlir::Pass> mlir::manager::createDevCycleDetectorPass() {
-  return std::make_unique<DevCycleDetectorPass>();
-}
+} // namespace mlir::manager

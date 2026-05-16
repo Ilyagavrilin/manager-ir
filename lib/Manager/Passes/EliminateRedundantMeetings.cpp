@@ -25,10 +25,12 @@
 
 using namespace mlir;
 
+namespace mlir::manager {
 #define GEN_PASS_DEF_ELIMINATEREDUNDANTMEETINGSPASS
 #include "Manager/ManagerPasses.h.inc"
+} // namespace mlir::manager
 
-namespace {
+namespace mlir::manager {
 
 //===----------------------------------------------------------------------===//
 // Helpers
@@ -43,13 +45,13 @@ static bool isProductiveOp(Operation *op) {
 // Pattern 1: large group
 //===----------------------------------------------------------------------===//
 
-struct LargeGroupMeetingPattern : OpRewritePattern<manager::MeetingOp> {
+struct LargeGroupMeetingPattern : OpRewritePattern<MeetingOp> {
   int64_t maxAttendees;
 
   LargeGroupMeetingPattern(MLIRContext *ctx, int64_t maxAttendees)
       : OpRewritePattern(ctx, /*benefit=*/1), maxAttendees(maxAttendees) {}
 
-  LogicalResult matchAndRewrite(manager::MeetingOp op,
+  LogicalResult matchAndRewrite(MeetingOp op,
                                 PatternRewriter &rw) const override {
     if (static_cast<int64_t>(op.getAttendees().size()) <= maxAttendees)
       return failure();
@@ -67,18 +69,18 @@ struct LargeGroupMeetingPattern : OpRewritePattern<manager::MeetingOp> {
 // Pattern 2: back-to-back
 //===----------------------------------------------------------------------===//
 
-struct BackToBackMeetingPattern : OpRewritePattern<manager::MeetingOp> {
+struct BackToBackMeetingPattern : OpRewritePattern<MeetingOp> {
   explicit BackToBackMeetingPattern(MLIRContext *ctx)
       : OpRewritePattern(ctx, /*benefit=*/2) {}
 
-  LogicalResult matchAndRewrite(manager::MeetingOp op,
+  LogicalResult matchAndRewrite(MeetingOp op,
                                 PatternRewriter &rw) const override {
     Block *block = op->getBlock();
     if (!block || op->getIterator() == block->begin())
       return failure();
 
     for (auto it = std::prev(op->getIterator()); it != block->begin(); --it) {
-      if (isa<manager::MeetingOp>(&*it)) {
+      if (isa<MeetingOp>(&*it)) {
         op.emitRemark()
             << "eliminate-redundant-meetings: removing back-to-back meeting — "
                "nothing productive happened between these two";
@@ -96,11 +98,11 @@ struct BackToBackMeetingPattern : OpRewritePattern<manager::MeetingOp> {
 // Pattern 3: empty meeting
 //===----------------------------------------------------------------------===//
 
-struct EmptyMeetingPattern : OpRewritePattern<manager::MeetingOp> {
+struct EmptyMeetingPattern : OpRewritePattern<MeetingOp> {
   explicit EmptyMeetingPattern(MLIRContext *ctx)
       : OpRewritePattern(ctx, /*benefit=*/3) {}
 
-  LogicalResult matchAndRewrite(manager::MeetingOp op,
+  LogicalResult matchAndRewrite(MeetingOp op,
                                 PatternRewriter &rw) const override {
     if (!op.getAttendees().empty())
       return failure();
@@ -118,13 +120,13 @@ struct EmptyMeetingPattern : OpRewritePattern<manager::MeetingOp> {
 struct EliminateRedundantMeetingsPass
     : public mlir::manager::impl::EliminateRedundantMeetingsPassBase<
           EliminateRedundantMeetingsPass> {
-
+  using Base::Base;
   void runOnOperation() override {
     ModuleOp mod = getOperation();
     MLIRContext *ctx = mod.getContext();
 
     int64_t before = 0;
-    mod.walk([&](manager::MeetingOp) { ++before; });
+    mod.walk([&](MeetingOp) { ++before; });
 
     RewritePatternSet patterns(ctx);
     patterns.add<LargeGroupMeetingPattern>(ctx, maxProductiveAttendees);
@@ -139,7 +141,7 @@ struct EliminateRedundantMeetingsPass
 
     // Tally savings on what remains.
     int64_t after = 0;
-    mod.walk([&](manager::MeetingOp meetingOp) {
+    mod.walk([&](MeetingOp meetingOp) {
       ++after;
       personMinutesSaved += meetingOp.getDurationMinutes() *
                             static_cast<int64_t>(meetingOp.getAttendees().size());
@@ -158,9 +160,4 @@ struct EliminateRedundantMeetingsPass
   }
 };
 
-} // anonymous namespace
-
-std::unique_ptr<mlir::Pass>
-mlir::manager::createEliminateRedundantMeetingsPass() {
-  return std::make_unique<EliminateRedundantMeetingsPass>();
-}
+} // namespace mlir::manager

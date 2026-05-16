@@ -9,8 +9,8 @@
 module {
   func.func @manual_caffeination() {
     // A senior engineer starts their day.
-    %budget = "manager.budget"() : () -> !manager.budget
-    %alice = manager.hire(%budget) {role = #manager<role senior>, name = "Alice"}
+    %budget = manager.budget : !manager.budget
+    %alice = manager.hire(%budget) {role = senior, name = "Alice"}
                : (!manager.budget) -> !manager.employee<senior>
 
     // One espresso — safe zone (63mg).
@@ -19,7 +19,7 @@ module {
     %alice1 = worker.caffeinate(%alice, %dose1)
                 : (!manager.employee<senior>, !worker.caffeine<63mg>)
                 -> !worker.human<senior>
-    %task1 = jira.create_ticket {title = "Implement OAuth2", priority = #jira<priority major>}
+    %task1 = jira.create_ticket {title = "Implement OAuth2", priority = major}
                : () -> !jira.ticket<major>
     %c1 = worker.code(%alice1, %task1)
             : (!worker.human<senior>, !jira.ticket<major>) -> !worker.commit
@@ -37,7 +37,7 @@ module {
     %alice3 = worker.caffeinate(%alice2, %dose3)
                 : (!worker.human<senior>, !worker.caffeine<200mg>)
                 -> !worker.human<senior>
-    %task2 = jira.create_ticket {title = "Fix the OAuth2 I just broke", priority = #jira<priority critical>}
+    %task2 = jira.create_ticket {title = "Fix the OAuth2 I just broke", priority = critical}
                : () -> !jira.ticket<critical>
     %c2 = worker.code(%alice3, %task2)
             : (!worker.human<senior>, !jira.ticket<critical>) -> !worker.commit
@@ -64,10 +64,10 @@ module {
   // FAST: ☕ --ffast-coffee enabled
   // FAST: ffast-coffee: injected 200mg before worker.code
   func.func @fast_coffee_demo() {
-    %budget = "manager.budget"() : () -> !manager.budget
-    %bob = manager.hire(%budget) {role = #manager<role junior>, name = "Bob"}
+    %budget = manager.budget : !manager.budget
+    %bob = manager.hire(%budget) {role = junior, name = "Bob"}
              : (!manager.budget) -> !manager.employee<junior>
-    %task = jira.create_ticket {title = "Add dark mode", priority = #jira<priority blocker>}
+    %task = jira.create_ticket {title = "Add dark mode", priority = blocker}
               : () -> !jira.ticket<blocker>
 
     // With --ffast-coffee, a caffeinate is inserted before this worker.code.

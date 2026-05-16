@@ -10,18 +10,22 @@
 
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 
 using namespace mlir;
 
+namespace mlir::manager {
 #define GEN_PASS_DEF_SYNERGYFOLDINGPASS
 #include "Manager/ManagerPasses.h.inc"
+} // namespace mlir::manager
 
-namespace {
+namespace mlir::manager {
 
-struct SynergizePattern : OpRewritePattern<manager::SynergizeOp> {
+struct SynergizePattern : OpRewritePattern<SynergizeOp> {
   explicit SynergizePattern(MLIRContext *ctx) : OpRewritePattern(ctx, 1) {}
 
-  LogicalResult matchAndRewrite(manager::SynergizeOp op,
+  LogicalResult matchAndRewrite(SynergizeOp op,
                                 PatternRewriter &rw) const override {
     if (op.getEmployees().size() != op.getSynergized().size())
       return failure();
@@ -35,13 +39,13 @@ struct SynergizePattern : OpRewritePattern<manager::SynergizeOp> {
 
 struct SynergyFoldingPass
     : public mlir::manager::impl::SynergyFoldingPassBase<SynergyFoldingPass> {
-
+  using Base::Base;
   void runOnOperation() override {
     func::FuncOp func = getOperation();
     MLIRContext *ctx  = func.getContext();
 
     int64_t before = 0;
-    func.walk([&](manager::SynergizeOp) { ++before; });
+    func.walk([&](SynergizeOp) { ++before; });
 
     if (before == 0) {
       func.emitRemark("synergy-fold: no manager.synergize ops — "
@@ -58,7 +62,7 @@ struct SynergyFoldingPass
     }
 
     int64_t after = 0;
-    func.walk([&](manager::SynergizeOp) { ++after; });
+    func.walk([&](SynergizeOp) { ++after; });
     numSynergizeOpsRemoved = before - after;
 
     func.emitRemark()
@@ -67,8 +71,4 @@ struct SynergyFoldingPass
   }
 };
 
-} // anonymous namespace
-
-std::unique_ptr<mlir::Pass> mlir::manager::createSynergyFoldingPass() {
-  return std::make_unique<SynergyFoldingPass>();
-}
+} // namespace mlir::manager

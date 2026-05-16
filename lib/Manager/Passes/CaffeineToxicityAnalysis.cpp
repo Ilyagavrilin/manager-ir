@@ -20,15 +20,19 @@
 #include "mlir/IR/Operation.h"
 #include "mlir/IR/Value.h"
 #include "mlir/Pass/Pass.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 
 #include "llvm/ADT/DenseMap.h"
 
 using namespace mlir;
 
+namespace mlir::manager {
 #define GEN_PASS_DEF_CAFFEINETOXICITYANALYSISPASS
 #include "Manager/ManagerPasses.h.inc"
+} // namespace mlir::manager
 
-namespace {
+namespace mlir::manager {
 
 //===----------------------------------------------------------------------===//
 // Caffeine state lattice
@@ -107,7 +111,7 @@ struct WorkerCaffeineTracker {
 struct CaffeineToxicityAnalysisPass
     : public mlir::manager::impl::CaffeineToxicityAnalysisPassBase<
           CaffeineToxicityAnalysisPass> {
-
+  using Base::Base;
   void runOnOperation() override {
     ModuleOp mod = getOperation();
 
@@ -191,9 +195,4 @@ struct CaffeineToxicityAnalysisPass
   }
 };
 
-} // anonymous namespace
-
-std::unique_ptr<mlir::Pass>
-mlir::manager::createCaffeineToxicityAnalysisPass() {
-  return std::make_unique<CaffeineToxicityAnalysisPass>();
-}
+} // namespace mlir::manager

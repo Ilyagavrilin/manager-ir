@@ -16,13 +16,17 @@
 #include "Jira/JiraDialect.h"
 
 #include "mlir/Pass/Pass.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 
 using namespace mlir;
 
+namespace mlir::manager {
 #define GEN_PASS_DEF_MEETINGOVERHEADANALYSISPASS
 #include "Manager/ManagerPasses.h.inc"
+} // namespace mlir::manager
 
-namespace {
+namespace mlir::manager {
 
 static bool isProductiveOp(Operation *op) {
   return isa<worker::CodeOp, worker::DebugOp, worker::TestOp,
@@ -32,7 +36,7 @@ static bool isProductiveOp(Operation *op) {
 struct MeetingOverheadAnalysisPass
     : public mlir::manager::impl::MeetingOverheadAnalysisPassBase<
           MeetingOverheadAnalysisPass> {
-
+  using Base::Base;
   void runOnOperation() override {
     ModuleOp mod = getOperation();
 
@@ -43,7 +47,7 @@ struct MeetingOverheadAnalysisPass
     int64_t backToBackPairs      = 0;
     int64_t agendalessCount      = 0;
 
-    DenseMap<Block *, manager::MeetingOp> lastMeeting;
+    DenseMap<Block *, MeetingOp> lastMeeting;
 
     mod.walk([&](Operation *op) {
       if (isProductiveOp(op)) {
@@ -56,7 +60,7 @@ struct MeetingOverheadAnalysisPass
         return;
       }
 
-      auto meetingOp = dyn_cast<manager::MeetingOp>(op);
+      auto meetingOp = dyn_cast<MeetingOp>(op);
       if (!meetingOp)
         return;
 
@@ -136,9 +140,4 @@ struct MeetingOverheadAnalysisPass
   }
 };
 
-} // anonymous namespace
-
-std::unique_ptr<mlir::Pass>
-mlir::manager::createMeetingOverheadAnalysisPass() {
-  return std::make_unique<MeetingOverheadAnalysisPass>();
-}
+} // namespace mlir::manager

@@ -22,15 +22,20 @@
 
 #include "mlir/IR/Builders.h"
 #include "mlir/Pass/Pass.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 
 using namespace mlir;
 
+namespace mlir::manager {
 #define GEN_PASS_DEF_BURNOUTPREVENTIONPASS
 #include "Manager/ManagerPasses.h.inc"
+} // namespace mlir::manager
 
-namespace {
+namespace mlir::manager {
 
 static int64_t getMoraleDelta(Operation *op) {
   if (isa<worker::CodeOp>(op))        return -2;
@@ -53,7 +58,7 @@ static bool insideSprint(Operation *op) {
 struct BurnoutPreventionPass
     : public mlir::manager::impl::BurnoutPreventionPassBase<
           BurnoutPreventionPass> {
-
+  using Base::Base;
   void runOnOperation() override {
     ModuleOp mod = getOperation();
     MLIRContext *ctx = mod.getContext();
@@ -74,7 +79,7 @@ struct BurnoutPreventionPass
       int64_t   moraleAtSite;
     };
     SmallVector<VacationSite> sites;
-    SmallSet<Value, 8>        alreadyScheduled;
+    DenseSet<Value>           alreadyScheduled;
 
     mod.walk([&](Operation *op) {
       int64_t delta = getMoraleDelta(op);
@@ -149,8 +154,4 @@ struct BurnoutPreventionPass
   }
 };
 
-} // anonymous namespace
-
-std::unique_ptr<mlir::Pass> mlir::manager::createBurnoutPreventionPass() {
-  return std::make_unique<BurnoutPreventionPass>();
-}
+} // namespace mlir::manager

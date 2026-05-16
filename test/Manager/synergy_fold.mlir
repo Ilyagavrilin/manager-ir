@@ -11,12 +11,12 @@
 
 module {
   func.func @synergy_is_not_real() {
-    %budget = "manager.budget"() : () -> !manager.budget
-    %alice = manager.hire(%budget) {role = #manager<role senior>}
+    %budget = manager.budget : !manager.budget
+    %alice = manager.hire(%budget) {role = senior}
                : (!manager.budget) -> !manager.employee<senior>
-    %bob = manager.hire(%budget) {role = #manager<role junior>}
+    %bob = manager.hire(%budget) {role = junior}
              : (!manager.budget) -> !manager.employee<junior>
-    %charlie = manager.hire(%budget) {role = #manager<role mid>}
+    %charlie = manager.hire(%budget) {role = mid}
                  : (!manager.budget) -> !manager.employee<mid>
 
     // The synergy op: claims to produce value by combining employees.

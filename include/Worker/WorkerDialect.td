@@ -10,6 +10,7 @@
 
 include "mlir/IR/OpBase.td"
 include "mlir/IR/AttrTypeBase.td"
+include "mlir/IR/EnumAttr.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
 include "mlir/Interfaces/InferTypeOpInterface.td"
 
@@ -53,7 +54,7 @@ def Worker_Dialect : Dialect {
   }];
 
   let useDefaultTypePrinterParser = 1;
-  let useDefaultAttributePrinterParser = 1;
+  let useDefaultAttributePrinterParser = 0;
 }
 
 // ── Base classes ─────────────────────────────────────────────────────────────
@@ -77,7 +78,7 @@ def Worker_SkillLevelEnum : I32EnumAttr<"SkillLevel",
   I32EnumAttrCase<"Staff",   4, "staff">
 ]> {
   let cppNamespace = "::mlir::worker";
-  let genSpecializedAttr = 0;
+  let genSpecializedAttr = 1;
 }
 
 def Worker_BugSeverityEnum : I32EnumAttr<"BugSeverity",
@@ -90,7 +91,7 @@ def Worker_BugSeverityEnum : I32EnumAttr<"BugSeverity",
   I32EnumAttrCase<"ProdDown",     4, "prod_down">
 ]> {
   let cppNamespace = "::mlir::worker";
-  let genSpecializedAttr = 0;
+  let genSpecializedAttr = 1;
 }
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -169,9 +170,6 @@ def Worker_TestResultType : Worker_Type<"TestResult", "test_result"> {
   }];
 
   let parameters = (ins "bool":$passed);
-  let assemblyFormat = "`<` ( `pass` | `fail` ) `>`";
-
-  // Custom assembly: "pass" for true, "fail" for false
   let hasCustomAssemblyFormat = 1;
 }
 

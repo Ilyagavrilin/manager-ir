@@ -14,11 +14,11 @@ module {
   // code → test(fail) → extract_bug → create_ticket → assign → debug → code
   //===--------------------------------------------------------------------===//
   func.func @classic_dev_cycle() {
-    %budget = "manager.budget"() : () -> !manager.budget
-    %bob = manager.hire(%budget) {role = #manager<role junior>, name = "Bob"}
+    %budget = manager.budget : !manager.budget
+    %bob = manager.hire(%budget) {role = junior, name = "Bob"}
              : (!manager.budget) -> !manager.employee<junior>
 
-    %ticket = jira.create_ticket {title = "Add button", priority = #jira<priority major>}
+    %ticket = jira.create_ticket {title = "Add button", priority = major}
                 : () -> !jira.ticket<major>
     %assigned = jira.assign(%ticket, %bob)
                   : (!jira.ticket<major>, !manager.employee<junior>)
@@ -33,13 +33,13 @@ module {
     %result_v1 = worker.test(%commit_v1) : (!worker.commit) -> !worker.test_result<fail>
 
     // Phase 3: Extract the bug
-    %bug = worker.extract_bug(%result_v1) {severity = #worker<severity major>}
+    %bug = worker.extract_bug(%result_v1) {severity = major}
              : (!worker.test_result<fail>) -> !worker.bug<major>
 
     // Phase 4: File a ticket
     %bug_ticket = jira.create_ticket {
                     title = "Button is broken",
-                    priority = #jira<priority critical>,
+                    priority = critical,
                     from_bug
                   } : () -> !jira.ticket<critical>
     %bug_assigned = jira.assign(%bug_ticket, %bob)
@@ -52,7 +52,7 @@ module {
 
     // Phase 6: Test again... (and we're back in the cycle)
     %result_v2 = worker.test(%commit_v2) : (!worker.commit) -> !worker.test_result<fail>
-    %bug2 = worker.extract_bug(%result_v2) {severity = #worker<severity minor>}
+    %bug2 = worker.extract_bug(%result_v2) {severity = minor}
               : (!worker.test_result<fail>) -> !worker.bug<minor>
 
     // Close the ticket optimistically
@@ -69,7 +69,7 @@ module {
   func.func @zombie_ticket() {
     // CHECK: ZombieCycle™
     // CHECK: Oh no.
-    %t = jira.create_ticket {title = "Fix memory leak", priority = #jira<priority major>}
+    %t = jira.create_ticket {title = "Fix memory leak", priority = major}
            : () -> !jira.ticket<major>
 
     // First close (too early)
@@ -111,18 +111,18 @@ module {
 
     %s0 = "manager.strategy"() {revision = 0 : i32} : () -> !manager.strategy<rev: 0>
 
-    %s1 = manager.pivot(%s0) {to = #manager<strategy ai_first>}
+    %s1 = manager.pivot(%s0) {to = ai_first}
             : (!manager.strategy<rev: 0>) -> !manager.strategy<rev: 1>
 
-    %s2 = manager.pivot(%s1) {to = #manager<strategy profitability>}
+    %s2 = manager.pivot(%s1) {to = profitability}
             : (!manager.strategy<rev: 1>) -> !manager.strategy<rev: 2>
 
-    %s3 = manager.pivot(%s2) {to = #manager<strategy growth>}
+    %s3 = manager.pivot(%s2) {to = growth}
             : (!manager.strategy<rev: 2>) -> !manager.strategy<rev: 3>
 
     // Fourth pivot: employees have stopped caring
     // CHECK: employees have stopped updating
-    %s4 = manager.pivot(%s3) {to = #manager<strategy ai_first>}
+    %s4 = manager.pivot(%s3) {to = ai_first}
             : (!manager.strategy<rev: 3>) -> !manager.strategy<rev: 4>
 
     return

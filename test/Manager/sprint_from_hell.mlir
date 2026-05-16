@@ -12,11 +12,11 @@ module {
   func.func @sprint_from_hell() {
     // ── Staffing ───────────────────────────────────────────────────────────
     %budget   = manager.hire_budget(100000 : i64) : () -> !manager.budget
-    %alice    = manager.hire(%budget) {role = #manager<role senior>, name = "Alice"}
+    %alice    = manager.hire(%budget) {role = senior, name = "Alice"}
                   : (!manager.budget) -> !manager.employee<senior>
-    %bob      = manager.hire(%budget) {role = #manager<role junior>, name = "Bob"}
+    %bob      = manager.hire(%budget) {role = junior, name = "Bob"}
                   : (!manager.budget) -> !manager.employee<junior>
-    %intern   = manager.hire(%budget) {role = #manager<role intern>, name = "Chad"}
+    %intern   = manager.hire(%budget) {role = intern, name = "Chad"}
                   : (!manager.budget) -> !manager.employee<intern>
 
     // OPT-NOT: manager.synergize
@@ -37,7 +37,7 @@ module {
       // Bob creates a ticket for a "quick" feature
       %t_feature = jira.create_ticket {
                      title    = "Add dark mode (should be 2 hours max)",
-                     priority = #jira<priority blocker>
+                     priority = blocker
                    } : () -> !jira.ticket<blocker>
       // CHECK: warning: blocker priority: are you sure? (everyone files blockers)
 
@@ -61,13 +61,13 @@ module {
       %test_v1    = worker.test(%commit_v1) : (!worker.commit) -> !worker.test_result<fail>
       // CHECK: (test produces fail result — DevCycle™ begins)
 
-      %bug_v1     = worker.extract_bug(%test_v1) {severity = #worker<severity major>}
+      %bug_v1     = worker.extract_bug(%test_v1) {severity = major}
                       : (!worker.test_result<fail>) -> !worker.bug<major>
 
       // File a ticket. The cycle begins.
       %t_bug      = jira.create_ticket {
                       title    = "Dark mode breaks light mode",
-                      priority = #jira<priority critical>,
+                      priority = critical,
                       from_bug
                     } : () -> !jira.ticket<critical>
       %t_bug_a    = jira.assign(%t_bug, %bob_w)
@@ -85,7 +85,7 @@ module {
 
       // Tests again. Still fail. Welcome to the cycle.
       %test_v2    = worker.test(%commit_v2) : (!worker.commit) -> !worker.test_result<fail>
-      %bug_v2     = worker.extract_bug(%test_v2) {severity = #worker<severity minor>}
+      %bug_v2     = worker.extract_bug(%test_v2) {severity = minor}
                       : (!worker.test_result<fail>) -> !worker.bug<minor>
 
       // CHECK: warning: DevCycle™ detected — programmer trapped in eternal loop
