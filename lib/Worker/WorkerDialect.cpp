@@ -104,11 +104,6 @@ void TestResultType::print(AsmPrinter &printer) const {
 }
 
 //===----------------------------------------------------------------------===//
-// StoryPoints isFibonacci — also defined here since it's worker-adjacent logic
-// (moved to JiraDialect.cpp, declared here for completeness)
-//===----------------------------------------------------------------------===//
-
-//===----------------------------------------------------------------------===//
 // Op verifiers
 //===----------------------------------------------------------------------===//
 
@@ -161,9 +156,7 @@ LogicalResult VacationOp::verify() {
 
 // worker.caffeine_dose(N) folds to the IntegerAttr — it's a constant.
 OpFoldResult CaffeineDoseOp::fold(FoldAdaptor /*adaptor*/) {
-  return getContext()
-      ->getOrLoadDialect<WorkerDialect>(), // ensure dialect loaded
-      IntegerAttr::get(IntegerType::get(getContext(), 64), getMg());
+  return IntegerAttr::get(IntegerType::get(getContext(), 64), getMg());
 }
 
 // worker.slack(%w) folds to %w — nothing was accomplished.
@@ -171,9 +164,3 @@ OpFoldResult SlackOp::fold(FoldAdaptor /*adaptor*/) {
   return getWorker(); // %same_worker == %worker. Accurate.
 }
 
-//===----------------------------------------------------------------------===//
-// WorkerOps.cpp (stub implementations for other files)
-//===----------------------------------------------------------------------===//
-
-// lib/Worker/WorkerOps.cpp and lib/Worker/WorkerTypes.cpp are merged here
-// for simplicity. The CMakeLists references them; create empty shims.

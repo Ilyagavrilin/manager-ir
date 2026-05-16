@@ -1,130 +1,118 @@
 //===- EliminateRedundantMeetings.cpp - Meeting DCE Pass ------------------===//
 //
-// Pattern-rewriting pass that removes manager.meeting ops that are provably
-// useless. Uses the PatternRewriter infrastructure with two patterns:
+// Pattern-rewriting pass that removes manager.meeting ops using three patterns:
 //
-//   1. LargeGroupMeetingPattern  — meetings with >maxProductiveAttendees
-//      are eliminated. No decisions are made; attendees were on their phones.
+//   1. LargeGroupMeeting  — >maxProductiveAttendees attendees: eliminated.
+//      No decision is made in a group that large; attendees were on their phones.
 //
-//   2. BackToBackMeetingPattern  — two consecutive meetings with no productive
-//      work between them are merged/eliminated.
+//   2. BackToBackMeeting  — two consecutive meetings with no productive op
+//      between them: the second is removed (the first already took the time).
 //
-// The pass uses applyPatternsAndFoldGreedily to run until fixpoint.
+//   3. EmptyMeeting       — 0 attendees: eliminated (the platonic ideal of a
+//      meeting: nobody comes, nothing is decided, nothing is lost).
+//
+// Runs to fixpoint via applyPatternsAndFoldGreedily.
 //
 //===----------------------------------------------------------------------===//
 
 #include "Manager/ManagerDialect.h"
 #include "Manager/ManagerPasses.h"
+#include "Jira/JiraDialect.h"
+#include "Worker/WorkerDialect.h"
 
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 
 using namespace mlir;
 
+#define GEN_PASS_DEF_ELIMINATEREDUNDANTMEETINGSPASS
+#include "Manager/ManagerPasses.h.inc"
+
 namespace {
 
 //===----------------------------------------------------------------------===//
-// Pattern 1: Large-group meeting elimination
+// Helpers
 //===----------------------------------------------------------------------===//
 
-struct LargeGroupMeetingPattern : public OpRewritePattern<manager::MeetingOp> {
+static bool isProductiveOp(Operation *op) {
+  return isa<worker::CodeOp, worker::DebugOp, worker::TestOp,
+             worker::CodeReviewOp, jira::CreateTicketOp>(op);
+}
+
+//===----------------------------------------------------------------------===//
+// Pattern 1: large group
+//===----------------------------------------------------------------------===//
+
+struct LargeGroupMeetingPattern : OpRewritePattern<manager::MeetingOp> {
   int64_t maxAttendees;
-  explicit LargeGroupMeetingPattern(MLIRContext *ctx, int64_t maxAttendees)
-      : OpRewritePattern<manager::MeetingOp>(ctx, /*benefit=*/1),
-        maxAttendees(maxAttendees) {}
 
-  LogicalResult matchAndRewrite(manager::MeetingOp meetingOp,
-                                PatternRewriter &rewriter) const override {
-    int64_t attendeeCount =
-        static_cast<int64_t>(meetingOp.getAttendees().size());
+  LargeGroupMeetingPattern(MLIRContext *ctx, int64_t maxAttendees)
+      : OpRewritePattern(ctx, /*benefit=*/1), maxAttendees(maxAttendees) {}
 
-    if (attendeeCount <= maxAttendees)
-      return failure(); // meeting small enough to be potentially useful
+  LogicalResult matchAndRewrite(manager::MeetingOp op,
+                                PatternRewriter &rw) const override {
+    if (static_cast<int64_t>(op.getAttendees().size()) <= maxAttendees)
+      return failure();
 
-    // Emit a note recording why this meeting was eliminated.
-    meetingOp.emitRemark()
-        << "eliminate-redundant-meetings: removing meeting with "
-        << attendeeCount << " attendees (max productive size: " << maxAttendees
-        << ") — at this size, decisions are made by whoever speaks loudest, "
-           "which is not worth modeling in IR";
-
-    // Remove the meeting. Attendees lose the time regardless; this is
-    // modeled externally (i.e., in reality, which the compiler cannot fix).
-    rewriter.eraseOp(meetingOp);
+    op.emitRemark() << "eliminate-redundant-meetings: removing "
+                    << op.getAttendees().size() << "-person meeting — "
+                    << "decisions at this size are made by whoever speaks "
+                       "loudest; not worth modeling in IR";
+    rw.eraseOp(op);
     return success();
   }
 };
 
 //===----------------------------------------------------------------------===//
-// Pattern 2: Back-to-back meeting elimination
+// Pattern 2: back-to-back
 //===----------------------------------------------------------------------===//
 
-/// A back-to-back meeting is a manager.meeting immediately preceded by another
-/// manager.meeting with no productive ops between them. We remove the second
-/// one (the first one already set the tone; the second is just suffering).
-struct BackToBackMeetingPattern : public OpRewritePattern<manager::MeetingOp> {
+struct BackToBackMeetingPattern : OpRewritePattern<manager::MeetingOp> {
   explicit BackToBackMeetingPattern(MLIRContext *ctx)
-      : OpRewritePattern<manager::MeetingOp>(ctx, /*benefit=*/2) {}
+      : OpRewritePattern(ctx, /*benefit=*/2) {}
 
-  LogicalResult matchAndRewrite(manager::MeetingOp meetingOp,
-                                PatternRewriter &rewriter) const override {
-    // Find the previous non-trivial op in the same block.
-    Block *block = meetingOp->getBlock();
-    if (!block)
+  LogicalResult matchAndRewrite(manager::MeetingOp op,
+                                PatternRewriter &rw) const override {
+    Block *block = op->getBlock();
+    if (!block || op->getIterator() == block->begin())
       return failure();
 
-    auto it = meetingOp->getIterator();
-    if (it == block->begin())
-      return failure();
-
-    // Walk backwards over the block looking for another meeting op, stopping
-    // if we find any productive op in between.
-    --it;
-    while (it != block->begin()) {
-      Operation *prev = &*it;
-      if (isa<manager::MeetingOp>(prev)) {
-        // Found a preceding meeting with nothing productive between.
-        meetingOp.emitRemark()
+    for (auto it = std::prev(op->getIterator()); it != block->begin(); --it) {
+      if (isa<manager::MeetingOp>(&*it)) {
+        op.emitRemark()
             << "eliminate-redundant-meetings: removing back-to-back meeting — "
-               "the first meeting already took the time; "
-               "this one is just ambient suffering";
-        rewriter.eraseOp(meetingOp);
+               "nothing productive happened between these two";
+        rw.eraseOp(op);
         return success();
       }
-      // If there's a productive op in between, stop — the second meeting
-      // might at least be discussing something real.
-      if (isa<worker::CodeOp, worker::DebugOp, worker::TestOp,
-              jira::CreateTicketOp>(prev))
+      if (isProductiveOp(&*it))
         return failure();
-      --it;
     }
     return failure();
   }
 };
 
 //===----------------------------------------------------------------------===//
-// Pattern 3: Zero-attendee meeting (shouldn't exist, but verify anyway)
+// Pattern 3: empty meeting
 //===----------------------------------------------------------------------===//
 
-struct EmptyMeetingPattern : public OpRewritePattern<manager::MeetingOp> {
+struct EmptyMeetingPattern : OpRewritePattern<manager::MeetingOp> {
   explicit EmptyMeetingPattern(MLIRContext *ctx)
-      : OpRewritePattern<manager::MeetingOp>(ctx, /*benefit=*/3) {}
+      : OpRewritePattern(ctx, /*benefit=*/3) {}
 
-  LogicalResult matchAndRewrite(manager::MeetingOp meetingOp,
-                                PatternRewriter &rewriter) const override {
-    if (!meetingOp.getAttendees().empty())
+  LogicalResult matchAndRewrite(manager::MeetingOp op,
+                                PatternRewriter &rw) const override {
+    if (!op.getAttendees().empty())
       return failure();
-    meetingOp.emitRemark()
-        << "eliminate-redundant-meetings: removing meeting with 0 attendees — "
-           "this is the platonic ideal of a meeting: nobody comes, "
-           "nothing is decided, nothing is lost";
-    rewriter.eraseOp(meetingOp);
+    op.emitRemark() << "eliminate-redundant-meetings: removing 0-attendee "
+                       "meeting — the platonic ideal of a meeting";
+    rw.eraseOp(op);
     return success();
   }
 };
 
 //===----------------------------------------------------------------------===//
-// Pass implementation
+// Pass
 //===----------------------------------------------------------------------===//
 
 struct EliminateRedundantMeetingsPass
@@ -135,62 +123,42 @@ struct EliminateRedundantMeetingsPass
     ModuleOp mod = getOperation();
     MLIRContext *ctx = mod.getContext();
 
-    // ── Count meetings before transformation ─────────────────────────────
-    int64_t meetingsBefore = 0;
-    mod.walk([&](manager::MeetingOp) { ++meetingsBefore; });
+    int64_t before = 0;
+    mod.walk([&](manager::MeetingOp) { ++before; });
 
-    // ── Set up patterns ───────────────────────────────────────────────────
     RewritePatternSet patterns(ctx);
     patterns.add<LargeGroupMeetingPattern>(ctx, maxProductiveAttendees);
+    patterns.add<EmptyMeetingPattern>(ctx);
     if (eliminateBackToBack)
       patterns.add<BackToBackMeetingPattern>(ctx);
-    patterns.add<EmptyMeetingPattern>(ctx);
 
-    // ── Apply to fixpoint ─────────────────────────────────────────────────
-    // GreedyPatternRewriteDriver repeatedly applies patterns until no more
-    // match — perfect for cascading back-to-back eliminations.
     if (failed(applyPatternsAndFoldGreedily(mod, std::move(patterns)))) {
-      mod.emitError("eliminate-redundant-meetings: rewriter failed — "
-                    "this is ironic given that the pass is supposed to "
-                    "eliminate redundancy");
+      mod.emitError("eliminate-redundant-meetings: rewriter failed");
       return signalPassFailure();
     }
 
-    // ── Count meetings after and report savings ────────────────────────────
-    int64_t meetingsAfter = 0;
+    // Tally savings on what remains.
+    int64_t after = 0;
     mod.walk([&](manager::MeetingOp meetingOp) {
-      ++meetingsAfter;
-      // Update the statistic for remaining meetings' person-minutes.
-      personMinutesSaved +=
-          meetingOp.getDurationMinutes() *
-          static_cast<int64_t>(meetingOp.getAttendees().size());
+      ++after;
+      personMinutesSaved += meetingOp.getDurationMinutes() *
+                            static_cast<int64_t>(meetingOp.getAttendees().size());
     });
-
-    numMeetingsEliminated = meetingsBefore - meetingsAfter;
+    numMeetingsEliminated = before - after;
 
     if (numMeetingsEliminated > 0)
-      mod.emitRemark()
-          << "eliminate-redundant-meetings: removed " << numMeetingsEliminated
-          << " of " << meetingsBefore << " meetings — "
-          << personMinutesSaved
-          << " theoretical person-minutes saved (actual time still lost to "
-             "context switching)";
+      mod.emitRemark() << "eliminate-redundant-meetings: removed "
+                       << numMeetingsEliminated << " of " << before
+                       << " meetings — " << personMinutesSaved
+                       << " theoretical person-minutes freed";
     else
       mod.emitRemark(
-          "eliminate-redundant-meetings: no meetings eliminated — "
-          "all meetings were below the attendee threshold OR back-to-back "
-          "elimination was disabled; your calendar is on your own");
+          "eliminate-redundant-meetings: no meetings removed — "
+          "all were below the threshold OR already productive (unlikely)");
   }
 };
 
 } // anonymous namespace
-
-//===----------------------------------------------------------------------===//
-// Pass registration
-//===----------------------------------------------------------------------===//
-
-#define GEN_PASS_DEF_ELIMINATEREDUNDANTMEETINGSPASS
-#include "Manager/ManagerPasses.h.inc"
 
 std::unique_ptr<mlir::Pass>
 mlir::manager::createEliminateRedundantMeetingsPass() {

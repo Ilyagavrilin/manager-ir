@@ -4,7 +4,7 @@
 // that result in engineers working indefinitely without shipping anything.
 //
 // Algorithm: build a semantic dependency graph over the ops, then find SCCs
-// using Tarjan's algorithm (via llvm::scc_iterator). An SCC of size > 1 is
+// using a manual implementation of Tarjan's algorithm. An SCC of size > 1 is
 // a cycle. SCCs involving jira.reopen_ticket are flagged as zombie cycles.
 //
 //===----------------------------------------------------------------------===//
@@ -13,84 +13,65 @@
 #include "Jira/JiraDialect.h"
 #include "Worker/WorkerDialect.h"
 
-#include "mlir/IR/Diagnostics.h"
 #include "mlir/IR/Operation.h"
-#include "mlir/IR/Visitors.h"
 #include "mlir/Pass/Pass.h"
 
 #include "llvm/ADT/DenseMap.h"
-#include "llvm/ADT/SCCIterator.h"
-#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallVector.h"
-#include "llvm/ADT/GraphTraits.h"
 
 using namespace mlir;
+
+// Base class template must be visible before the pass struct is defined.
+#define GEN_PASS_DEF_DEVCYCLEDETECTORPASS
+#include "Manager/ManagerPasses.h.inc"
 
 //===----------------------------------------------------------------------===//
 // Semantic dependency graph
 //
 // In SSA form, use-def chains are acyclic by construction. The DevCycle™
-// exists at the *semantic* level: the output of a worker.debug feeds into a
-// worker.code, which feeds into worker.test, which feeds into jira ops, which
+// exists at the *semantic* level: the output of worker.debug feeds back into
+// worker.code, which feeds into worker.test, which feeds jira ops, which
 // eventually re-assign work to the same worker. We model this by building an
-// explicit directed graph from op to op via these semantic edges.
+// explicit directed graph via SSA edges plus one extra semantic back-edge:
+// jira.reopen_ticket → the earliest jira.create_ticket in the same block.
 //
 //===----------------------------------------------------------------------===//
 
 namespace {
 
-/// A node in the semantic dependency graph. Wraps an MLIR Operation*.
 struct DepNode {
   Operation *op;
-  SmallVector<Operation *, 4> successors; // semantic edges to downstream ops
+  SmallVector<Operation *, 4> successors;
 };
 
-/// Assigns "edge types" between op kinds — the semantic flow of the DevCycle.
-/// Returns true and populates `targets` if `from` has semantic edges to ops
-/// that use its results in the characteristic DevCycle pattern.
-bool getSemanticEdges(Operation *from, SmallVectorImpl<Operation *> &targets) {
-  bool added = false;
-
-  // Every result user is a semantic successor.
-  for (Value result : from->getResults()) {
-    for (Operation *user : result.getUsers()) {
+/// Populate `targets` with the semantic successors of `from`.
+/// Uses SSA def-use edges plus the reopen→create back-edge.
+void getSemanticEdges(Operation *from, SmallVectorImpl<Operation *> &targets) {
+  for (Value result : from->getResults())
+    for (Operation *user : result.getUsers())
       targets.push_back(user);
-      added = true;
-    }
-  }
 
-  // Extra semantic edge: jira.reopen_ticket → the op that originally
-  // created the now-closed ticket. This closes the cycle conceptually.
+  // Extra back-edge: reopen_ticket → create_ticket closes the zombie cycle.
   if (isa<jira::ReopenTicketOp>(from)) {
-    // The closed ticket came from a jira.close_ticket somewhere upstream.
-    // We add an edge back to the original create_ticket in the same block
-    // to model the cycle closing. In practice, walk the parent block.
     Block *block = from->getBlock();
     for (Operation &op : *block) {
       if (isa<jira::CreateTicketOp>(&op)) {
         targets.push_back(&op);
-        added = true;
         break;
       }
     }
   }
-  return added;
 }
 
-/// The full semantic graph over all ops in a module.
 struct SemanticGraph {
-  // Maps op pointer → index in `nodes`
   DenseMap<Operation *, unsigned> opToIndex;
   SmallVector<DepNode> nodes;
 
   void build(ModuleOp mod) {
-    // First pass: assign indices to all ops.
     mod.walk([&](Operation *op) {
       opToIndex[op] = nodes.size();
       nodes.push_back({op, {}});
     });
-
-    // Second pass: fill in semantic edges.
     for (auto &node : nodes) {
       SmallVector<Operation *, 4> targets;
       getSemanticEdges(node.op, targets);
@@ -101,47 +82,17 @@ struct SemanticGraph {
   }
 };
 
-} // anonymous namespace
-
 //===----------------------------------------------------------------------===//
-// GraphTraits for llvm::scc_iterator over SemanticGraph nodes
+// Tarjan's SCC — iterative-friendly recursive implementation
 //===----------------------------------------------------------------------===//
-
-namespace llvm {
-
-template <>
-struct GraphTraits<DepNode *> {
-  using NodeRef = DepNode *;
-  using ChildIteratorType = SmallVectorImpl<Operation *>::iterator;
-
-  static NodeRef getEntryNode(DepNode *n) { return n; }
-  static ChildIteratorType child_begin(DepNode *n) {
-    return n->successors.begin();
-  }
-  static ChildIteratorType child_end(DepNode *n) {
-    return n->successors.end();
-  }
-};
-
-// We can't scc_iterator over DepNode* directly because the child iterator
-// returns Operation*, not DepNode*. We'll do Tarjan manually below.
-
-} // namespace llvm
-
-//===----------------------------------------------------------------------===//
-// Tarjan's SCC — manual implementation for our mixed-type graph
-//===----------------------------------------------------------------------===//
-
-namespace {
 
 struct TarjanSCC {
-  DenseMap<Operation *, int> index;
-  DenseMap<Operation *, int> lowlink;
+  DenseMap<Operation *, int>  index;
+  DenseMap<Operation *, int>  lowlink;
   DenseMap<Operation *, bool> onStack;
-  SmallVector<Operation *> stack;
+  SmallVector<Operation *>    stack;
   int nextIndex = 0;
 
-  // Result: list of SCCs, each SCC is a list of ops.
   SmallVector<SmallVector<Operation *>> sccs;
 
   void run(SemanticGraph &graph) {
@@ -164,7 +115,6 @@ struct TarjanSCC {
       }
     }
 
-    // If v is a root node, pop the SCC.
     if (lowlink[v.op] == index[v.op]) {
       SmallVector<Operation *> scc;
       Operation *w;
@@ -179,20 +129,13 @@ struct TarjanSCC {
 };
 
 //===----------------------------------------------------------------------===//
-// Pass implementation
+// Cycle classification and diagnostics
 //===----------------------------------------------------------------------===//
 
-/// Classify the semantic "type" of a cycle for nicer diagnostics.
-enum class CycleKind {
-  BugFix,     // code → test → bug → ticket → debug → code
-  ReviewLoop, // code → review (rejected) → code
-  ZombieLoop, // create_ticket → close → reopen → (repeat)
-  Meeting,    // meeting → meeting → meeting (meetings beget meetings)
-  Unknown,
-};
+enum class CycleKind { BugFix, ReviewLoop, ZombieLoop, MeetingVortex, Unknown };
 
 CycleKind classifyCycle(ArrayRef<Operation *> scc) {
-  bool hasCode   = false, hasDebug  = false, hasBug  = false;
+  bool hasCode = false, hasDebug = false, hasBug = false;
   bool hasTicket = false, hasReopen = false, hasReview = false;
   bool hasMeeting = false;
 
@@ -206,10 +149,10 @@ CycleKind classifyCycle(ArrayRef<Operation *> scc) {
     hasMeeting |= op->getName().getStringRef() == "manager.meeting";
   }
 
-  if (hasReopen)               return CycleKind::ZombieLoop;
-  if (hasCode && hasDebug && hasBug && hasTicket) return CycleKind::BugFix;
-  if (hasCode && hasReview)    return CycleKind::ReviewLoop;
-  if (hasMeeting)              return CycleKind::Meeting;
+  if (hasReopen)                                   return CycleKind::ZombieLoop;
+  if (hasCode && hasDebug && hasBug && hasTicket)  return CycleKind::BugFix;
+  if (hasCode && hasReview)                        return CycleKind::ReviewLoop;
+  if (hasMeeting)                                  return CycleKind::MeetingVortex;
   return CycleKind::Unknown;
 }
 
@@ -220,19 +163,22 @@ StringRef describeCycle(CycleKind kind) {
            "code → test → bug → ticket → debug → (repeat until retirement)";
   case CycleKind::ReviewLoop:
     return "ReviewCycle™ — code perpetually rejected in code review: "
-           "code → review (rejected) → rework → review (rejected) → ...";
+           "code → review (rejected) → rework → (repeat)";
   case CycleKind::ZombieLoop:
     return "ZombieCycle™ — ticket refuses to die: "
-           "close_ticket → reopen_ticket → close_ticket → ... (∞)";
-  case CycleKind::Meeting:
-    return "MeetingVortex™ — meeting spawns follow-up meeting spawns follow-up: "
-           "this team is no longer engineering, they are professional attendees";
+           "close_ticket → reopen_ticket → ... (∞)";
+  case CycleKind::MeetingVortex:
+    return "MeetingVortex™ — meeting spawns follow-up meeting: "
+           "this team is no longer engineering; they are professional attendees";
   case CycleKind::Unknown:
-    return "UnknownCycle™ — cycle detected but its nature is unclear. "
-           "This may be unprecedented. Or just poorly modeled.";
+    return "UnknownCycle™ — cycle detected; nature unclear; consider vacation";
   }
-  llvm_unreachable("unknown cycle kind");
+  llvm_unreachable("unhandled cycle kind");
 }
+
+//===----------------------------------------------------------------------===//
+// Pass
+//===----------------------------------------------------------------------===//
 
 struct DevCycleDetectorPass
     : public mlir::manager::impl::DevCycleDetectorPassBase<DevCycleDetectorPass> {
@@ -241,88 +187,63 @@ struct DevCycleDetectorPass
     ModuleOp mod = getOperation();
     MLIRContext *ctx = mod.getContext();
 
-    // ── Build semantic graph ────────────────────────────────────────────────
     SemanticGraph graph;
     graph.build(mod);
 
-    // ── Run Tarjan's SCC ────────────────────────────────────────────────────
     TarjanSCC tarjan;
     tarjan.run(graph);
 
-    // ── Analyze SCCs ────────────────────────────────────────────────────────
     int cycleId = 0;
     for (auto &scc : tarjan.sccs) {
-      // SCCs of size 1 are not cycles (unless self-loop; rare in MLIR IR).
       if (scc.size() <= 1)
         continue;
 
       ++numCyclesFound;
       ++cycleId;
 
-      CycleKind kind   = classifyCycle(scc);
-      StringRef desc   = describeCycle(kind);
-      int64_t   length = static_cast<int64_t>(scc.size());
+      CycleKind kind  = classifyCycle(scc);
+      int64_t length  = static_cast<int64_t>(scc.size());
 
-      // Count zombie tickets separately.
       for (Operation *op : scc)
         if (isa<jira::ReopenTicketOp>(op))
           ++numZombieTickets;
 
-      // Emit diagnostic on the first op in the SCC.
       Operation *anchor = scc.front();
-      auto diag = (length > maxCycleLength)
-                      ? anchor->emitError()
-                      : anchor->emitWarning();
+      auto diag = (length > maxCycleLength) ? anchor->emitError()
+                                            : anchor->emitWarning();
+      diag << "[DevCycle #" << cycleId << "] " << describeCycle(kind) << "\n"
+           << "  cycle length : " << length << " ops\n"
+           << "  escape time  : "
+           << (kind == CycleKind::ZombieLoop
+                   ? "never (the ticket is immortal)"
+               : length > 10
+                   ? "unknown — suffering beyond measurement"
+                   : "2–4 sprints, optimistically")
+           << "\n  suggestion   : worker.vacation";
 
-      diag << "[DevCycle #" << cycleId << "] " << desc << "\n"
-           << "  cycle length: " << length << " ops\n"
-           << "  estimated escape time: ";
-
-      if (kind == CycleKind::ZombieLoop)
-        diag << "never (the ticket is immortal)\n";
-      else if (length > 10)
-        diag << "unknown — cycle too long to measure human suffering\n";
-      else
-        diag << "2–4 sprints, optimistically\n";
-
-      diag << "  recommendation: worker.vacation";
-
-      // Annotate cyclic ops with dev_cycle_id attribute if requested.
       if (annotate) {
         auto idAttr = IntegerAttr::get(IntegerType::get(ctx, 64), cycleId);
         for (Operation *op : scc)
           op->setAttr("dev_cycle_id", idAttr);
       }
 
-      // Note about pivots making things worse.
       if (!suppressPivotNotes) {
-        int pivotCount = 0;
-        mod.walk([&](manager::PivotOp) { ++pivotCount; });
-        if (pivotCount >= 3)
+        int pivots = 0;
+        mod.walk([&](manager::PivotOp) { ++pivots; });
+        if (pivots >= 3)
           anchor->emitRemark()
-              << "pivot note: " << pivotCount
-              << " strategy pivots detected in this module — "
-                 "pivots do not break DevCycles™; "
-                 "they just reframe them in a new strategic context";
+              << "pivot note: " << pivots << " strategy pivots in this module — "
+                 "pivots do not break DevCycles™; they just rebrand them";
       }
     }
 
-    // If no cycles found, celebrate (guardedly).
     if (numCyclesFound == 0)
       mod.emitRemark("dev-cycle-detect: no DevCycles™ found — "
-                     "impressive. Either your processes are healthy "
-                     "or this pass is broken.");
+                     "either your processes are healthy or this pass is broken");
   }
 };
 
 } // anonymous namespace
-
-//===----------------------------------------------------------------------===//
-// Pass registration
-//===----------------------------------------------------------------------===//
-
-#define GEN_PASS_DEF_DEVCYCLEDETECTORPASS
-#include "Manager/ManagerPasses.h.inc"
 
 std::unique_ptr<mlir::Pass> mlir::manager::createDevCycleDetectorPass() {
   return std::make_unique<DevCycleDetectorPass>();

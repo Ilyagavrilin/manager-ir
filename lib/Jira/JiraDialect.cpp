@@ -59,14 +59,6 @@ bool StoryPointsType::isFibonacci(int64_t n) {
   return false;
 }
 
-// Round up to the next Fibonacci number (used by SprintRealismPass).
-int64_t nextFibonacciAbove(int64_t n) {
-  const int64_t kFib[] = {1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233};
-  for (int64_t f : kFib)
-    if (f >= n)
-      return f;
-  return n; // beyond our scale; leave it
-}
 
 //===----------------------------------------------------------------------===//
 // Op verifiers

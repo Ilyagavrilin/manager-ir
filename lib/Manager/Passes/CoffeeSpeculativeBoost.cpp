@@ -1,34 +1,26 @@
 //===- CoffeeSpeculativeBoost.cpp - --ffast-coffee Pass -------------------===//
 //
-// The `--ffast-coffee` optimization pass. Inspired by -ffast-math.
+// Speculatively inserts worker.caffeinate before every worker.code op,
+// targeting the 400–800mg caffeine "danger zone" for maximum throughput.
 //
-// Speculatively inserts worker.caffeinate before every worker.code op, pushing
-// workers into the 400–800mg caffeine "danger zone" for maximum throughput.
+// Like -ffast-math: deliberately violates safety contracts (here: worker
+// mental health) in exchange for higher output. The disclaimer is mandatory.
 //
-// Trade-offs (mirroring -ffast-math):
-//   GAIN:  Worker productivity increases by ~30% in the danger zone.
-//   COST:  Bug introduction rate doubles. Workers may enter chaos (≥800mg).
-//          team morale may suffer from rant ops.
-//
-// Like -ffast-math, this pass deliberately violates safety contracts. Unlike
-// -ffast-math, the safety contract is "worker mental health", which the
-// compiler traditionally ignores.
-//
-// The pass marks inserted caffeinate ops with {ffast_coffee_induced} so the
-// CaffeineToxicityAnalysis can attribute diagnostics correctly.
+// Inserted caffeinate ops carry {ffast_coffee_induced} so that the
+// CaffeineToxicityAnalysis pass can attribute its diagnostics correctly.
 //
 //===----------------------------------------------------------------------===//
 
-#include "Manager/ManagerDialect.h"
 #include "Manager/ManagerPasses.h"
 #include "Worker/WorkerDialect.h"
 
 #include "mlir/IR/Builders.h"
-#include "mlir/IR/IRMapping.h"
-#include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/Pass.h"
 
 using namespace mlir;
+
+#define GEN_PASS_DEF_COFFEESPECULATIVEBOOSTPASS
+#include "Manager/ManagerPasses.h.inc"
 
 namespace {
 
@@ -40,110 +32,77 @@ struct CoffeeSpeculativeBoostPass
     func::FuncOp func = getOperation();
     MLIRContext *ctx  = func.getContext();
 
-    // Print the required disclaimer. Like -ffast-math's behavior notes.
     func.emitRemark()
         << "☕ --ffast-coffee enabled on '" << func.getName() << "'\n"
-           "  Results may include: productivity gains, type errors,\n"
-           "  worker.rant emissions, strongly-worded Slack messages,\n"
-           "  and a bug count that would make your QA team cry.\n"
+           "  Results may include productivity gains, type errors,\n"
+           "  worker.rant emissions, and strongly-worded Slack messages.\n"
            "  Not suitable for production. (Neither is this codebase.)";
 
-    // ── Collect all worker.code ops first (avoid modifying during walk) ──
     SmallVector<worker::CodeOp> codeOps;
     func.walk([&](worker::CodeOp op) { codeOps.push_back(op); });
 
     if (codeOps.empty()) {
-      func.emitRemark("☕ --ffast-coffee: no worker.code ops found — "
-                      "either there are no engineers or they are all in meetings");
+      func.emitRemark("☕ --ffast-coffee: no worker.code ops — "
+                      "no engineers, or they're all in meetings");
       return;
     }
 
     IRRewriter rewriter(ctx);
 
     for (worker::CodeOp codeOp : codeOps) {
-      Value worker    = codeOp.getWorker();
-      Location loc    = codeOp.getLoc();
-      int64_t boostMg = coffeeBoostMg;
+      Value    worker  = codeOp.getWorker();
+      Location loc     = codeOp.getLoc();
+      int64_t  boostMg = coffeeBoostMg;
 
-      // ── Check chaos limit if requested ──────────────────────────────────
+      // Optionally skip if adding this dose would push past the chaos limit.
       if (respectChaosLimit) {
-        // Walk the def chain to estimate cumulative caffeine.
         int64_t estimated = 0;
         Value cur = worker;
         while (auto *defOp = cur.getDefiningOp()) {
-          if (auto caff = dyn_cast<worker::CaffeinateOp>(defOp)) {
-            if (auto *doseOp = caff.getDose().getDefiningOp())
-              if (auto dose = dyn_cast<worker::CaffeineDoseOp>(doseOp))
+          if (auto c = dyn_cast<worker::CaffeinateOp>(defOp)) {
+            if (auto *d = c.getDose().getDefiningOp())
+              if (auto dose = dyn_cast<worker::CaffeineDoseOp>(d))
                 estimated += dose.getMg();
-            cur = caff.getWorker();
+            cur = c.getWorker();
           } else {
             break;
           }
         }
         if (estimated + boostMg >= 800) {
           ++numWorkersInducedToChaos;
-          codeOp.emitWarning()
-              << "☕ --ffast-coffee: skipping caffeination (estimated "
+          codeOp.emitRemark()
+              << "☕ --ffast-coffee: skipping — "
               << estimated + boostMg
-              << "mg would exceed chaos threshold and --safe-chaos is set) — "
-                 "one small act of mercy from the optimizer";
+              << "mg would exceed chaos threshold; --safe-chaos is set";
           continue;
         }
       }
 
-      // ── Insert: worker.caffeine_dose + worker.caffeinate ─────────────────
       rewriter.setInsertionPoint(codeOp);
 
-      // Create the dose value.
       auto doseType = worker::CaffeineType::get(ctx, boostMg);
-      auto doseOp = rewriter.create<worker::CaffeineDoseOp>(
-          loc,
-          /*resultType=*/doseType,
-          /*mg=*/rewriter.getI64IntegerAttr(boostMg));
-
-      // Mark as optimizer-induced so CaffeineToxicityAnalysis can distinguish.
+      auto doseOp   = rewriter.create<worker::CaffeineDoseOp>(
+          loc, doseType, rewriter.getI64IntegerAttr(boostMg));
       doseOp->setAttr("ffast_coffee_induced", rewriter.getUnitAttr());
 
-      // Determine output type: same HumanType as input.
       auto humanType = worker.getType().cast<worker::HumanType>();
-
-      // Create the caffeinate op.
-      auto caffOp = rewriter.create<worker::CaffeinateOp>(
-          loc,
-          /*resultType=*/humanType,
-          /*worker=*/worker,
-          /*dose=*/doseOp.getDose());
+      auto caffOp    = rewriter.create<worker::CaffeinateOp>(
+          loc, humanType, worker, doseOp.getDose());
       caffOp->setAttr("ffast_coffee_induced", rewriter.getUnitAttr());
 
-      // ── Rewire: codeOp's worker operand → caffeinated worker ────────────
       codeOp.getWorkerMutable().assign(caffOp.getEnergizedWorker());
-
       ++numCaffeinationsInserted;
-
-      // Emit per-insertion note at high verbosity (controlled by no flag here,
-      // but useful during debugging).
-      codeOp.emitRemark()
-          << "☕ --ffast-coffee: injected " << boostMg
-          << "mg before worker.code — may your bugs be minor and your "
-             "deadlines generous";
     }
 
     func.emitRemark()
-        << "☕ --ffast-coffee summary: " << numCaffeinationsInserted
-        << " caffeination(s) inserted, " << numWorkersInducedToChaos
+        << "☕ --ffast-coffee: " << numCaffeinationsInserted
+        << " injection(s), " << numWorkersInducedToChaos
         << " chaos induction(s) "
-        << (respectChaosLimit ? "avoided" : "embraced (--safe-chaos was off)");
+        << (respectChaosLimit ? "avoided" : "unleashed");
   }
 };
 
 } // anonymous namespace
-
-//===----------------------------------------------------------------------===//
-// Pass registration
-//===----------------------------------------------------------------------===//
-
-#define GEN_PASS_DEF_COFFEESPECULATIVEBOOSTPASS
-#include "Manager/ManagerPasses.h.inc"
 
 std::unique_ptr<mlir::Pass>
 mlir::manager::createCoffeeSpeculativeBoostPass() {

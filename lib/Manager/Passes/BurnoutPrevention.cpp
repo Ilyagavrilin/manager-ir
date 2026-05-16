@@ -2,22 +2,17 @@
 //
 // Morale liveness analysis + vacation insertion.
 //
-// Algorithm:
-//   1. Walk all operations and assign morale deltas based on op type.
-//   2. Track cumulative morale per worker value in program order.
-//   3. When cumulative morale drops below `burnoutThreshold`, insert a
-//      worker.vacation op at the next safe insertion point (not in a sprint).
-//   4. Rewire uses of the worker value after the vacation point to use the
-//      rested worker value.
+// Morale delta model:
+//   worker.code        -2   worker.debug       -3
+//   worker.code_review -2   worker.rant        -5
+//   worker.slack       +1   worker.vacation   +15
+//   manager.meeting    -3   all others          0
 //
-// Morale model (per op):
-//   worker.code:        -2   (coding drains you, but it's the job)
-//   worker.debug:       -3   (debugging is worse; you're fixing your own mistakes)
-//   worker.code_review: -1   (approving) / -2 (rejecting)
-//   manager.meeting:    -3   (per meeting, per attendee)
-//   worker.caffeinate:   0   (caffeine != happiness)
-//   worker.slack:       +1   (Slack time is slightly restorative — debatable)
-//   worker.vacation:   +15   (finally)
+// Walk order: the pass accumulates morale drain for each worker.human Value.
+// When the running total drops to or below `burnoutThreshold`, a
+// worker.vacation is inserted before the triggering op (if not inside a
+// manager.sprint region). Forward uses of the worker value after that point
+// are rewired to the rested worker value.
 //
 //===----------------------------------------------------------------------===//
 
@@ -26,76 +21,34 @@
 #include "Worker/WorkerDialect.h"
 
 #include "mlir/IR/Builders.h"
-#include "mlir/IR/Dominance.h"
-#include "mlir/IR/IRMapping.h"
 #include "mlir/Pass/Pass.h"
 
 #include "llvm/ADT/DenseMap.h"
-#include "llvm/ADT/SetVector.h"
 
 using namespace mlir;
 
+#define GEN_PASS_DEF_BURNOUTPREVENTIONPASS
+#include "Manager/ManagerPasses.h.inc"
+
 namespace {
 
-//===----------------------------------------------------------------------===//
-// Morale delta table
-//===----------------------------------------------------------------------===//
-
 static int64_t getMoraleDelta(Operation *op) {
-  if (isa<worker::CodeOp>(op))          return -2;
-  if (isa<worker::DebugOp>(op))         return -3;
-  if (isa<worker::CodeReviewOp>(op))    return -2; // approximate; reject/approve varies
-  if (isa<worker::SlackOp>(op))         return +1;
-  if (isa<worker::VacationOp>(op))      return +15;
-  if (isa<worker::CaffeinateOp>(op))    return 0;
-  if (isa<worker::RantOp>(op))          return -5; // being the ranter is demoralizing too
+  if (isa<worker::CodeOp>(op))        return -2;
+  if (isa<worker::DebugOp>(op))       return -3;
+  if (isa<worker::CodeReviewOp>(op))  return -2;
+  if (isa<worker::SlackOp>(op))       return +1;
+  if (isa<worker::VacationOp>(op))    return +15;
+  if (isa<worker::RantOp>(op))        return -5;
   if (op->getName().getStringRef() == "manager.meeting") return -3;
-  return 0; // other ops: neutral
+  return 0;
 }
 
-//===----------------------------------------------------------------------===//
-// WorkerMoraleTracker
-//===----------------------------------------------------------------------===//
-
-/// Tracks the cumulative morale for a worker value as ops that use it execute.
-struct WorkerMoraleTracker {
-  struct WorkerState {
-    int64_t morale = 100; // full morale on hire
-    SmallVector<Operation *> drainingOps; // ops that reduced morale
-  };
-
-  DenseMap<Value, WorkerState> states;
-  int64_t burnoutThreshold;
-  int64_t vacationDays;
-
-  void track(Value workerVal) {
-    if (!states.count(workerVal))
-      states[workerVal] = WorkerState{};
-  }
-
-  /// Process an op that uses a worker value. Returns true if morale dropped
-  /// below threshold after this op.
-  bool process(Value workerVal, Operation *op) {
-    track(workerVal);
-    WorkerState &state = states[workerVal];
-    int64_t delta = getMoraleDelta(op);
-    if (delta != 0) {
-      state.morale += delta;
-      if (delta < 0)
-        state.drainingOps.push_back(op);
-    }
-    return state.morale <= burnoutThreshold;
-  }
-
-  int64_t getMorale(Value v) {
-    if (!states.count(v)) return 100;
-    return states[v].morale;
-  }
-};
-
-//===----------------------------------------------------------------------===//
-// Pass implementation
-//===----------------------------------------------------------------------===//
+static bool insideSprint(Operation *op) {
+  for (Operation *p = op->getParentOp(); p; p = p->getParentOp())
+    if (p->getName().getStringRef() == "manager.sprint")
+      return true;
+  return false;
+}
 
 struct BurnoutPreventionPass
     : public mlir::manager::impl::BurnoutPreventionPassBase<
@@ -105,133 +58,98 @@ struct BurnoutPreventionPass
     ModuleOp mod = getOperation();
     MLIRContext *ctx = mod.getContext();
 
-    WorkerMoraleTracker tracker;
-    tracker.burnoutThreshold = burnoutThreshold;
-    tracker.vacationDays     = vacationDays;
+    // morale[v] = current morale of the worker value v.
+    DenseMap<Value, int64_t> morale;
 
-    // ── Phase 1: Walk and identify at-risk workers ───────────────────────
-    // We collect (worker_value, insertion_point_op) pairs for vacation insertion.
+    auto getOrInit = [&](Value v) -> int64_t & {
+      auto [it, inserted] = morale.try_emplace(v, 100LL);
+      return it->second;
+    };
+
+    // Collect sites where a vacation should be inserted:
+    // (workerValue, opThatTriggered, moraleAtTrigger).
     struct VacationSite {
-      Value workerBefore;    // the worker value before vacation
-      Operation *insertBefore; // insert worker.vacation before this op
-      int64_t moraleAtSite;
+      Value     worker;
+      Operation *insertBefore;
+      int64_t   moraleAtSite;
     };
     SmallVector<VacationSite> sites;
+    SmallSet<Value, 8>        alreadyScheduled;
 
     mod.walk([&](Operation *op) {
-      // Track morale for all worker.human operands.
+      int64_t delta = getMoraleDelta(op);
+      if (delta == 0)
+        return;
+
       for (Value operand : op->getOperands()) {
         if (!operand.getType().isa<worker::HumanType>())
           continue;
 
-        bool belowThreshold = tracker.process(operand, op);
-        if (!belowThreshold)
+        int64_t &m = getOrInit(operand);
+        m += delta;
+
+        if (m > burnoutThreshold)
           continue;
-
-        // Found a risk site. Check we're not inside a sprint (vacation
-        // inside sprints is invalid per VacationOp verifier).
-        bool inSprint = false;
-        Operation *parent = op->getParentOp();
-        while (parent) {
-          if (parent->getName().getStringRef() == "manager.sprint") {
-            inSprint = true;
-            break;
-          }
-          parent = parent->getParentOp();
-        }
-
-        if (inSprint) {
+        if (alreadyScheduled.count(operand))
+          continue;
+        if (insideSprint(op)) {
           op->emitWarning()
-              << "burnout-prevention: worker morale critically low ("
-              << tracker.getMorale(operand)
-              << ") inside a sprint region — "
-                 "cannot insert vacation mid-sprint; "
-                 "worker will persevere (i.e., suffer) until sprint end";
+              << "burnout-prevention: worker morale critically low (" << m
+              << ") inside a sprint — "
+                 "cannot insert vacation mid-sprint; worker will persevere";
           continue;
         }
-
-        // Don't insert multiple vacations for the same worker value.
-        bool alreadyScheduled = llvm::any_of(
-            sites, [&](const VacationSite &s) { return s.workerBefore == operand; });
-        if (alreadyScheduled)
-          continue;
-
-        sites.push_back({operand, op, tracker.getMorale(operand)});
+        sites.push_back({operand, op, m});
+        alreadyScheduled.insert(operand);
       }
     });
 
-    // ── Phase 2: Insert vacation ops ────────────────────────────────────
+    // Insert vacations and rewire forward uses.
     OpBuilder builder(ctx);
-
     for (auto &site : sites) {
-      Value worker       = site.workerBefore;
-      Operation *anchor  = site.insertBefore;
-      int64_t morale     = site.moraleAtSite;
+      builder.setInsertionPoint(site.insertBefore);
+      Location loc = site.worker.getLoc();
 
-      builder.setInsertionPoint(anchor);
-      Location loc = worker.getLoc();
-
-      // Create vacation op.
       auto vacOp = builder.create<worker::VacationOp>(
-          loc,
-          /*resultType=*/worker.getType(),
-          /*worker=*/worker,
-          /*days=*/builder.getI64IntegerAttr(vacationDays));
+          loc, site.worker.getType(), site.worker,
+          builder.getI64IntegerAttr(vacationDays));
       vacOp->setAttr("burnout_prevention_inserted", builder.getUnitAttr());
 
-      Value restedWorker = vacOp.getRestedWorker();
+      Value rested = vacOp.getRestedWorker();
 
-      // Replace all uses of `worker` that come AFTER the vacation insertion
-      // point with the rested worker value.
-      // We can't use replaceAllUsesWith because we only want forward uses.
-      // Instead, walk through uses and replace those dominated by the vacation.
-      SmallVector<OpOperand *> usesToReplace;
-      for (OpOperand &use : worker.getUses()) {
+      // Rewire uses of the original worker value that appear after the vacation.
+      SmallVector<OpOperand *> toReplace;
+      for (OpOperand &use : site.worker.getUses()) {
         Operation *user = use.getOwner();
-        // Only replace uses that come after the vacation op.
         if (user == vacOp.getOperation())
           continue;
-        // Heuristic: same block, after the vacation op.
         if (user->getBlock() == vacOp->getBlock() &&
             vacOp->isBeforeInBlock(user))
-          usesToReplace.push_back(&use);
+          toReplace.push_back(&use);
       }
-      for (OpOperand *use : usesToReplace)
-        use->set(restedWorker);
+      for (OpOperand *use : toReplace)
+        use->set(rested);
 
       ++numVacationsInserted;
       ++numBurnoutsAvoided;
 
-      anchor->emitRemark()
-          << "burnout-prevention: inserted worker.vacation(" << vacationDays
-          << " days) — worker morale was " << morale
-          << " (threshold: " << burnoutThreshold << "); "
-          << "worker restored; productivity will resume after vacation";
+      site.insertBefore->emitRemark()
+          << "burnout-prevention: inserted vacation(" << vacationDays
+          << " days) — morale was " << site.moraleAtSite
+          << " (threshold: " << burnoutThreshold << ")";
     }
 
-    // ── Summary ───────────────────────────────────────────────────────────
     if (numVacationsInserted > 0)
-      mod.emitRemark()
-          << "burnout-prevention: inserted " << numVacationsInserted
-          << " vacation(s), preventing " << numBurnoutsAvoided
-          << " potential burnout(s) — "
-             "your engineers will return refreshed and slightly less bitter";
+      mod.emitRemark() << "burnout-prevention: " << numVacationsInserted
+                       << " vacation(s) inserted, " << numBurnoutsAvoided
+                       << " burnout(s) prevented";
     else
-      mod.emitRemark(
-          "burnout-prevention: no interventions required — "
-          "either morale is healthy or this module has no engineers "
-          "(also possible: they all burned out before the pass ran)");
+      mod.emitRemark("burnout-prevention: no interventions required — "
+                     "morale is healthy (or there are no workers)");
   }
 };
 
 } // anonymous namespace
-
-//===----------------------------------------------------------------------===//
-// Pass registration
-//===----------------------------------------------------------------------===//
-
-#define GEN_PASS_DEF_BURNOUTPREVENTIONPASS
-#include "Manager/ManagerPasses.h.inc"
 
 std::unique_ptr<mlir::Pass> mlir::manager::createBurnoutPreventionPass() {
   return std::make_unique<BurnoutPreventionPass>();
